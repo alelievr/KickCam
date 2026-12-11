@@ -47,7 +47,52 @@ settings.detail.guided_window = kickcam::processing::GuidedWindow::three;
 `kickcam_benchmark_vulkan dispatch` prints last. Why: to tell register-bound pipelines from memory-bound ones, on the
 robot too.
 
+## Streams
+
+### `StreamStatus::frames_incomplete` -> one count per `FrameStatus`
+
+`frames_missing_packets`, `frames_too_large` and `frames_aborted` replace `frames_incomplete`, which was their sum.
+`frames_missed` counts gaps in the device's frame numbering. The architecture guide lists which backend fills which
+counter. Why: a caller can tell packet loss from small buffers, and loss before the host from loss in it.
+
+```cpp
+uint64_t const incomplete = status.frames_incomplete;                                                    // 0.5
+uint64_t const incomplete = status.frames_missing_packets + status.frames_too_large + status.frames_aborted; // 0.6
+```
+
+### `check()`, `newest()` and `Stream::lost()` (*addition*)
+
+`check(before, now, StreamLimits)` judges the stream between two status snapshots: shares of incomplete, missed and
+dropped frames, and a minimum frame count for a stall. `newest(stream, max_frames)` drains and returns the newest
+complete frame, requeueing the others. `lost()` tells that a `wait()` returned `Errc::device_lost`. Why: every
+application that shows the latest frame wrote the drain and the gap count itself.
+
+### `gev::Bridge::Counters::source_gaps` -> `source_dropped` and `source_missed`
+
+The source stream's `frames_dropped` and `frames_missed`, summed across the stream reopens of one bridge, replace the
+bridge's own block-id gap count. Why: one count per cause, from the stream that sees it.
+
+## GenApi
+
+### Integers and floats from either type (*behaviour*)
+
+`Request::set(double)` sets an Integer feature with a whole value, `Request::set(int64_t)` a Float one, and
+`value_float()` reads an Integer's value after `get()`. `set_text("12.0")` sets an Integer. A value that is not whole
+fails with `Errc::out_of_range`; nothing rounds. The new `genapi::set_number()` writes either type from a `double`. Why:
+`Gain` is an Integer on some cameras and a Float on others.
+
 ## Acquisition
+
+### `Acquisition::State::stopped` (*behaviour*)
+
+After `camera()->stop()`, `state()` returns `stopped` instead of `streaming`, until the camera starts again. Why:
+`stream()` is `nullptr` from the stop on. The clean stop is `camera()->stop()`, steps until `step()` succeeds, then
+destruction.
+
+### A lost stream abandons the camera (*behaviour*)
+
+Once the stream's `wait()` returned `Errc::device_lost`, the next `step()` fails with it and abandons the camera, as
+destruction does. Why: teardown no longer waits on a device that is gone, without a call to `abandon()`.
 
 ### `Acquisition::buffers()` (*addition*)
 
