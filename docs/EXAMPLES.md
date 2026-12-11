@@ -11,7 +11,7 @@ cmake --build build
 
 | Program | What to look for in its source |
 |---|---|
-| `camera SPEC [Feature=value...]` | Any camera from open to ten frames with `Acquisition` and one `wait_any` loop in `examples/camera.cc` |
+| `camera SPEC [Feature=value...]` | Any camera from open to ten frames and a clean stop with `Acquisition` and `wait_any` in `examples/camera.cc` |
 | `gev_list` | Broadcast discovery and camera identity in `examples/gev/list.cc` |
 | `gev_server [IP] [PORT]` | A `VirtualDevice` served over GigE Vision by `gev::Serving` in `examples/gev/server.cc` |
 

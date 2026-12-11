@@ -14,7 +14,18 @@ namespace kickcam
     }
 
     Acquisition::Acquisition(Acquisition&&) = default;
-    Acquisition::~Acquisition() = default;
+
+    Acquisition::~Acquisition()
+    {
+        if (camera_ == nullptr)
+        {
+            return;
+        }
+        if (Stream* stream = camera_->stream(); stream != nullptr and stream->lost())
+        {
+            camera_->abandon();
+        }
+    }
 
     result<Acquisition> Acquisition::open(std::string_view spec, std::vector<Setting> settings, AcquisitionOptions const& options)
     {
@@ -37,6 +48,10 @@ namespace kickcam
 
     Acquisition::State Acquisition::state() const
     {
+        if (state_ == State::streaming and camera_->stream() == nullptr)
+        {
+            return State::stopped;
+        }
         return state_;
     }
 
@@ -109,6 +124,10 @@ namespace kickcam
         {
             state_ = State::starting;
             return start(now);
+        }
+        if (Stream* stream = camera_->stream(); stream != nullptr and stream->lost())
+        {
+            return fail(Error{Errc::device_lost, "stream"});
         }
         auto stepped = camera_->step(now);
         if (not stepped)

@@ -10,6 +10,10 @@ namespace kickcam
         auto frame = next_frame(timeout);
         if (not frame)
         {
+            if (frame.error() == Errc::device_lost)
+            {
+                lost_ = true;
+            }
             return frame;
         }
         switch (frame->status)
@@ -30,6 +34,11 @@ namespace kickcam
         status.frames_too_large += frames_too_large_;
         status.frames_aborted += frames_aborted_;
         return status;
+    }
+
+    bool Stream::lost() const
+    {
+        return lost_;
     }
 
     StreamStatus Stream::current_status() const

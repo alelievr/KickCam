@@ -53,6 +53,9 @@ namespace kickcam
 
         StreamStatus status() const;
 
+        // A wait() returned Errc::device_lost.
+        bool lost() const;
+
         friend Readiness readiness(Stream const& stream);
 
     private:
@@ -65,6 +68,7 @@ namespace kickcam
         uint64_t frames_missing_packets_{0};
         uint64_t frames_too_large_{0};
         uint64_t frames_aborted_{0};
+        bool lost_{false};
     };
 
     // Shares of all frames in the window: complete, incomplete, dropped and missed. 1 sets no limit.
