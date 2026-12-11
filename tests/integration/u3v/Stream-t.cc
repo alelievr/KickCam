@@ -320,8 +320,9 @@ TEST_F(U3vStream, TheStatusCountsTheFramesReturned)
     }
     StreamStatus const status = stream->status();
     EXPECT_EQ(status.frames_complete, 2u);
-    EXPECT_EQ(status.frames_incomplete, 1u);
-    EXPECT_EQ(status.frames_dropped, 0u); // the device drops: block_id skips
+    EXPECT_EQ(status.frames_missing_packets, 1u);
+    EXPECT_EQ(status.frames_dropped, 0u);
+    EXPECT_EQ(status.frames_missed, 1u);
     EXPECT_EQ(status.capture_mode, CaptureMode::zero_copy);
 }
 
@@ -385,6 +386,8 @@ TEST_P(U3vRecovery, TheBlocksInFlightAbortAndTheStreamStartsAgain)
     EXPECT_EQ(frame->block_id, 0u);
     EXPECT_EQ(frame->buffer.data(), buffers[1 + aborted].data());
     EXPECT_TRUE(holds(*frame, 2));
+    EXPECT_EQ(stream->status().frames_aborted, aborted);
+    EXPECT_EQ(stream->status().frames_missed, 0u); // the numbering restarts at 0
     EXPECT_EQ(fake->enables, 2);
     EXPECT_EQ(fake->value(SIRM + 0x04, 4), 1u);
     std::size_t halted = 2;

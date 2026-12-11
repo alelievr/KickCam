@@ -298,7 +298,8 @@ namespace kickcam::gev
                 return {.capture_mode = CaptureMode::copy,
                         .packet_size = packet_size_,
                         .receive_buffer = receive_buffer_,
-                        .frames_dropped = frames_dropped_};
+                        .frames_dropped = frames_dropped_,
+                        .frames_missed = frames_missed_};
             }
 
             result<void> close() override
@@ -499,6 +500,7 @@ namespace kickcam::gev
                 }
                 release();
                 last_finished_.reset();
+                last_started_.reset();
                 ignored_.fill({});
             }
 
@@ -522,9 +524,35 @@ namespace kickcam::gev
                 next_ignored_ = (next_ignored_ + 1) % ignored_.size();
             }
 
+            // Legacy block IDs skip 0 at their wrap. A block 1 restarts the numbering, as after AcquisitionStart. A block
+            // starting behind the newest one counts nothing.
+            void count_missed(gvsp::Packet const& packet)
+            {
+                if (not last_started_ or packet.block_id == 1)
+                {
+                    last_started_ = packet.block_id;
+                    return;
+                }
+                int64_t difference = static_cast<int64_t>(packet.block_id - *last_started_);
+                if (not packet.extended)
+                {
+                    difference = static_cast<int16_t>(static_cast<uint16_t>(packet.block_id - *last_started_));
+                    if (difference > 0 and packet.block_id < *last_started_)
+                    {
+                        --difference;
+                    }
+                }
+                if (difference > 0)
+                {
+                    frames_missed_ += static_cast<uint64_t>(difference - 1);
+                    last_started_ = packet.block_id;
+                }
+            }
+
             // Drop the entire block if it starts without a buffer, even if one is queued later.
             Assembly* start(gvsp::Packet const& packet, steady_clock::time_point now)
             {
+                count_missed(packet);
                 if (free_buffers_.empty())
                 {
                     ignore(packet.block_id, now);
@@ -1095,6 +1123,7 @@ namespace kickcam::gev
             std::array<Assembly, MAX_OPEN_FRAMES> assemblies_;
             std::vector<Frame> ready_; // finished, oldest first
             std::optional<uint64_t> last_finished_;
+            std::optional<uint64_t> last_started_; // newest block id seen, dropped blocks included
             struct Ignored
             {
                 uint64_t block_id{0}; // 0 for none
@@ -1106,6 +1135,7 @@ namespace kickcam::gev
             uint64_t tick_frequency_{0};
             std::size_t stride_{0}; // of the last complete frame, 0 until one
             uint64_t frames_dropped_{0};
+            uint64_t frames_missed_{0};
             steady_clock::time_point next_resend_scan_{steady_clock::time_point::max()};
             uint16_t resend_id_{0};
             uint16_t packet_size_{0};

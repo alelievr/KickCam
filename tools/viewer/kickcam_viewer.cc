@@ -199,7 +199,9 @@ namespace
             camera_->start(spans);
             acquiring_ = true;
             changing_ = true;
-            last_block_.reset();
+            status_ = {};
+            counted_from_ = {};
+            second_from_ = {};
         }
 
         void stop()
@@ -247,10 +249,16 @@ namespace
             auto const now = steady_clock::now();
             if (now - fps_since_ >= 1s)
             {
-                fps_ = fps_frames_ / std::chrono::duration<double>(now - fps_since_).count();
-                fps_frames_ = 0;
-                fps_since_ = now;
+                fps_ = (returned(status_) - returned(second_from_)) / std::chrono::duration<double>(now - fps_since_).count();
+                auto healthy = check(second_from_, status_, {.incomplete = 0.0, .missed = 0.0, .dropped = 0.0});
+                health_.clear();
+                if (not healthy)
+                {
+                    health_ = healthy.error().detail;
+                }
                 report_frame_errors();
+                second_from_ = status_;
+                fps_since_ = now;
             }
 
             Stream* stream = camera_->stream();
@@ -258,52 +266,35 @@ namespace
             {
                 return;
             }
-            // A rejected buffer can return on every wait.
-            std::optional<Frame> latest;
-            for (std::size_t taken = 0; taken < buffers_.size(); ++taken)
+            auto latest = newest(*stream, buffers_.size());
+            status_ = stream->status();
+            if (not latest)
             {
-                auto frame = stream->wait(0ns);
-                if (not frame)
+                if (latest.error() != Errc::timeout)
                 {
-                    if (frame.error() != Errc::timeout)
-                    {
-                        log_.error(std::format("stream: {}", frame.error().message()));
-                    }
-                    break;
+                    log_.error(std::format("stream: {}", latest.error().message()));
                 }
-                count(*frame);
-                if (frame->status != FrameStatus::complete)
-                {
-                    stream->queue(frame->buffer);
-                    continue;
-                }
-                if (latest)
-                {
-                    stream->queue(latest->buffer);
-                }
-                latest = *frame;
+                return;
             }
-            if (latest)
+            last_frame_ = *latest;
+            if (latest->width != display_.width() or latest->height != display_.height())
             {
-                if (latest->width != display_.width() or latest->height != display_.height())
-                {
-                    reference_.reset();
-                }
-                // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
-                auto shown = display_.show(*latest);
-                if (not shown)
-                {
-                    log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()), "frame not shown");
-                }
-                if (display_.backend() != converter_)
-                {
-                    converter_ = display_.backend();
-                    log_.info(std::format("converter: {}", converter_));
-                }
-                adjust_exposure(*latest);
-                adjust_white_balance(*latest);
-                stream->queue(latest->buffer);
+                reference_.reset();
             }
+            // The OBSBOT Meet SE can send incomplete frames after a mode change. Keep the last good image.
+            auto shown = display_.show(*latest);
+            if (not shown)
+            {
+                log_.error(std::format("frame {} not shown: {}", latest->block_id, shown.error()), "frame not shown");
+            }
+            if (display_.backend() != converter_)
+            {
+                converter_ = display_.backend();
+                log_.info(std::format("converter: {}", converter_));
+            }
+            adjust_exposure(*latest);
+            adjust_white_balance(*latest);
+            stream->queue(latest->buffer);
         }
 
         Next draw(float scale)
@@ -639,31 +630,26 @@ namespace
             }
         }
 
-        void count(Frame const& frame)
+        static double returned(StreamStatus const& status)
         {
-            ++statuses_[static_cast<std::size_t>(frame.status)];
-            if (frame.status != FrameStatus::complete)
-            {
-                ++unreported_[static_cast<std::size_t>(frame.status)];
-            }
-            ++fps_frames_;
-            if (last_block_ and frame.block_id > *last_block_ + 1)
-            {
-                skipped_ += frame.block_id - *last_block_ - 1;
-            }
-            last_block_ = frame.block_id;
-            last_frame_ = frame;
+            return static_cast<double>(status.frames_complete + status.frames_missing_packets + status.frames_too_large
+                                       + status.frames_aborted);
         }
 
         void report_frame_errors()
         {
-            for (std::size_t status = 0; status < unreported_.size(); ++status)
+            std::array const lost{
+                std::pair{to_string(FrameStatus::missing_packets), status_.frames_missing_packets - second_from_.frames_missing_packets},
+                std::pair{to_string(FrameStatus::too_large), status_.frames_too_large - second_from_.frames_too_large},
+                std::pair{to_string(FrameStatus::aborted), status_.frames_aborted - second_from_.frames_aborted},
+                std::pair{"dropped", status_.frames_dropped - second_from_.frames_dropped},
+                std::pair{"missed", status_.frames_missed - second_from_.frames_missed},
+            };
+            for (auto const& [name, count] : lost)
             {
-                if (unreported_[status] != 0)
+                if (count != 0)
                 {
-                    log_.error(std::format("{} frames {} in the last second", unreported_[status],
-                                           to_string(static_cast<FrameStatus>(status))));
-                    unreported_[status] = 0;
+                    log_.error(std::format("{} frames {} in the last second", count, name), name);
                 }
             }
         }
@@ -1093,15 +1079,25 @@ namespace
                     ImGui::Text("stream packets: %u bytes", stream->status().packet_size);
                 }
             }
-            for (std::size_t status = 0; status < statuses_.size(); ++status)
+            std::array const counters{
+                std::pair{to_string(FrameStatus::complete), status_.frames_complete - counted_from_.frames_complete},
+                std::pair{to_string(FrameStatus::missing_packets), status_.frames_missing_packets - counted_from_.frames_missing_packets},
+                std::pair{to_string(FrameStatus::too_large), status_.frames_too_large - counted_from_.frames_too_large},
+                std::pair{to_string(FrameStatus::aborted), status_.frames_aborted - counted_from_.frames_aborted},
+                std::pair{"dropped", status_.frames_dropped - counted_from_.frames_dropped},
+                std::pair{"missed", status_.frames_missed - counted_from_.frames_missed},
+            };
+            for (auto const& [name, count] : counters)
             {
-                ImGui::Text("%-16s %llu", to_string(static_cast<FrameStatus>(status)), static_cast<unsigned long long>(statuses_[status]));
+                ImGui::Text("%-16s %llu", name, static_cast<unsigned long long>(count));
             }
-            ImGui::Text("%-16s %llu", "skipped blocks", static_cast<unsigned long long>(skipped_));
             if (ImGui::Button("Reset counters"))
             {
-                statuses_ = {};
-                skipped_ = 0;
+                counted_from_ = status_;
+            }
+            if (not health_.empty())
+            {
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "last second: %s", health_.c_str());
             }
             draw_conversion();
         }
@@ -1323,12 +1319,11 @@ namespace
         Next next_{Next::stay};
         std::size_t payload_size_{0};
 
-        std::array<uint64_t, 4> statuses_{};
-        std::array<uint64_t, 4> unreported_{}; // logged once per second
-        uint64_t skipped_{0};
-        std::optional<uint64_t> last_block_;
+        StreamStatus status_{};       // kept once the stream stops
+        StreamStatus counted_from_{}; // set by Reset counters
+        StreamStatus second_from_{};  // at fps_since_
+        std::string health_;
         std::optional<Frame> last_frame_;
-        int fps_frames_{0};
         steady_clock::time_point fps_since_{steady_clock::now()};
         double fps_{0.0};
         bool show_statistics_{true};

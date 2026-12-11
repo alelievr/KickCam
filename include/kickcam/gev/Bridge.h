@@ -65,7 +65,8 @@ namespace kickcam::gev
             uint64_t frames;      // frames sent
             uint64_t incomplete;  // incomplete source frames or JPEGs the sender cannot describe
             uint64_t unsent;      // dropped with the channel closed, or dropped or cut short by a send error
-            uint64_t source_gaps; // gaps in source block IDs before wait() returned a frame
+            uint64_t source_dropped; // the source stream's frames_dropped
+            uint64_t source_missed;  // the source stream's frames_missed
             uint64_t overruns;    // early arrivals that forced the previous frame to finish sending at once
             uint64_t bytes;
         };

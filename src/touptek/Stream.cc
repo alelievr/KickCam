@@ -280,7 +280,7 @@ namespace kickcam::touptek
         private:
             StreamStatus current_status() const override
             {
-                return {.frames_incomplete = frames_incomplete_, .frames_dropped = frames_dropped_};
+                return {.frames_missing_packets = frames_missing_packets_, .frames_dropped = frames_dropped_};
             }
 
             Readiness current_readiness() const override
@@ -687,7 +687,7 @@ namespace kickcam::touptek
                     if (frame.slot != nullptr)
                     {
                         buffers_.requeue(*frame.slot);
-                        ++frames_incomplete_;
+                        ++frames_missing_packets_;
                     }
                     else
                     {
@@ -772,7 +772,7 @@ namespace kickcam::touptek
             Step step_{Step::begin};
             steady_clock::time_point due_{};
             uint64_t block_id_{0};
-            uint64_t frames_incomplete_{0};
+            uint64_t frames_missing_packets_{0};
             uint64_t frames_dropped_{0};
             Error failed_{};  // after a frame was delivered: comes from the next wait
             bool closed_{false};

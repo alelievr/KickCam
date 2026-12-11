@@ -74,9 +74,9 @@ namespace
         gev::Bridge::Counters const& last = watched.last;
         double const frames = static_cast<double>(now.frames - last.frames) / seconds;
         double const megabytes = static_cast<double>(now.bytes - last.bytes) / seconds / 1e6;
-        std::println("{}: {:.1f} fps, {:.2f} MB/s, dropped {} incomplete {} unsent {} source gaps, {} overruns", watched.name,
-                     frames, megabytes, now.incomplete - last.incomplete, now.unsent - last.unsent, now.source_gaps - last.source_gaps,
-                     now.overruns - last.overruns);
+        std::println("{}: {:.1f} fps, {:.2f} MB/s, dropped {} incomplete {} unsent, source dropped {} missed {}, {} overruns",
+                     watched.name, frames, megabytes, now.incomplete - last.incomplete, now.unsent - last.unsent,
+                     now.source_dropped - last.source_dropped, now.source_missed - last.source_missed, now.overruns - last.overruns);
         watched.last = now;
     }
 

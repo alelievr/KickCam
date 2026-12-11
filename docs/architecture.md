@@ -143,7 +143,7 @@ object to service:
 
 | Ready object | Call |
 |---|---|
-| Stream | `wait(0ns)` repeatedly until `Errc::timeout`, another error or a frame count the caller sets |
+| Stream | `wait(0ns)` repeatedly until `Errc::timeout`, another error or a frame count the caller sets. `newest(stream, max_frames)` does so and keeps only the newest complete frame |
 | GigE device under control | `heartbeat()` |
 | Standalone GigE server | `poll(steady_clock::now())` |
 | Server's paced sender | `step()` on the sender. It has its own readiness. |
@@ -220,20 +220,26 @@ buffers (`CaptureMode::zero_copy`) or are copied into them (`CaptureMode::copy`)
 | Player One, Touptek | `zero_copy`. Framing can require scratch storage at the head or tail |
 | Virtual device | `copy`: `push()` copies the supplied payload |
 
-`Stream::status()` also counts frames since the stream opened. `frames_complete` and `frames_incomplete` count what `wait()`
-returned, by `FrameStatus`; a backend adds frames it discarded half-received.
-`frames_dropped` counts frames the backend saw arrive without a queued buffer.
-A frame the device or driver drops unseen counts nowhere: `block_id` skips.
-`packet_size` and `receive_buffer` are 0 outside GigE Vision.
+`Stream::status()` also counts frames since the stream opened. `frames_complete`, `frames_missing_packets`,
+`frames_too_large` and `frames_aborted` count what `wait()` returned, by `FrameStatus`; a backend adds frames it
+discarded half-received to `frames_missing_packets`. `frames_dropped` counts frames the backend saw arrive without a
+queued buffer. `frames_missed` counts gaps in the device's frame numbering: frames lost before the backend saw them.
+A counter a backend does not fill stays 0. `packet_size` and `receive_buffer` are 0 outside GigE Vision.
 
-| Stream | Incomplete | Dropped |
-|---|---|---|
-| GigE Vision | returned frames with missing packets, truncated or aborted | blocks whose first packet found no buffer |
-| V4L2 and RealSense | returned frames the driver flagged, truncated or unused | copy mode: driver buffers dequeued with no caller buffer, or captured before it; zero-copy: 0 |
-| USB3 Vision | returned frames short, truncated or aborted | 0: the device holds frames until transfers are queued |
-| Player One | returned frames aborted or unused | frames read into discard storage |
-| Touptek | returned unused buffers, and buffers discarded to get back in step | frames read into discard storage |
-| Virtual device | pushed frames truncated | `push()` while acquiring with no free buffer |
+`check(before, now, limits)` judges a window between two snapshots the caller takes, for example after a settling
+period at start. `StreamLimits` caps the incomplete, missed and dropped shares of all frames in the window and sets a
+minimum frame count, which a stalled stream fails. The error names the first limit exceeded. A counter the backend does
+not fill passes. `newest()` returns `Errc::timeout` both for an empty stream and for one whose USB transfers time out:
+`check()` with `min_frames` tells them apart.
+
+| Stream | Incomplete | Dropped | Missed |
+|---|---|---|---|
+| GigE Vision | returned frames with missing packets, truncated or aborted | blocks whose first packet found no buffer | block ids skipped between the first packets of blocks. The legacy wrap from 65535 to 1 skips nothing; a block 1 restarts the numbering |
+| V4L2 and RealSense | returned frames the driver flagged, truncated or unused | copy mode: driver buffers dequeued with no caller buffer, or captured before it; zero-copy: 0 | kernel sequence numbers skipped since stream-on, which include frames the driver discarded for want of a buffer |
+| USB3 Vision | returned frames short, truncated or aborted | 0: the device holds frames until transfers are queued | leader block ids skipped; an id at or below the previous one restarts the numbering, as after recovery |
+| Player One | returned frames aborted or unused | frames read into discard storage | gaps in the camera's 8-bit frame counter: 256 or more lost in a row go unseen |
+| Touptek | returned unused buffers; buffers discarded to get back in step count as missing packets | frames read into discard storage | 0: no frame counter |
+| Virtual device | pushed frames truncated | `push()` while acquiring with no free buffer | 0 |
 
 Processing has separate costs. CPU scratch rows and GPU staging memory are
 sized at setup. A selector may grow storage for a larger frame, and the JPEG

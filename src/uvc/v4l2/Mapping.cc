@@ -182,7 +182,7 @@ namespace kickcam::uvc::v4l2
     }
 
     Frame frame_of(v4l2_buffer const& dequeued, v4l2_pix_format const& format, Driver driver, std::span<uint8_t> buffer,
-                   uint64_t previous)
+                   uint64_t block_id)
     {
         Frame frame{};
         frame.buffer = buffer;
@@ -192,7 +192,7 @@ namespace kickcam::uvc::v4l2
         {
             frame.status = FrameStatus::missing_packets;
         }
-        frame.block_id = block_id_of(previous, dequeued.sequence);
+        frame.block_id = block_id;
         frame.pixel_format = pixel_format_of(format.pixelformat, driver);
         frame.width = format.width;
         frame.height = format.height;

@@ -160,8 +160,34 @@ TEST_F(VirtualDeviceTest, PushedFramesLandInQueuedBuffers)
     StreamStatus const status = stream->status();
     EXPECT_EQ(status.capture_mode, CaptureMode::copy);
     EXPECT_EQ(status.frames_complete, 2u);
-    EXPECT_EQ(status.frames_incomplete, 1u);
+    EXPECT_EQ(status.frames_too_large, 1u);
     EXPECT_EQ(status.frames_dropped, 1u);
+}
+
+TEST_F(VirtualDeviceTest, StatusCountsEachFrameStatus)
+{
+    std::array<uint8_t, 4> const payload{};
+    std::array<uint8_t, 12> const large{};
+    start();
+    for (FrameStatus const status : {FrameStatus::complete, FrameStatus::missing_packets, FrameStatus::missing_packets,
+                                     FrameStatus::aborted, FrameStatus::aborted, FrameStatus::aborted})
+    {
+        Frame frame = header(1);
+        frame.status = status;
+        ASSERT_TRUE(device->push(payload, frame));
+        auto returned = stream->wait(0ns);
+        ASSERT_TRUE(returned);
+        stream->queue(returned->buffer);
+    }
+    ASSERT_TRUE(device->push(large, header(1)));
+    ASSERT_TRUE(stream->wait(0ns));
+
+    StreamStatus const status = stream->status();
+    EXPECT_EQ(status.frames_complete, 1u);
+    EXPECT_EQ(status.frames_missing_packets, 2u);
+    EXPECT_EQ(status.frames_aborted, 3u);
+    EXPECT_EQ(status.frames_too_large, 1u);
+    EXPECT_EQ(status.frames_missed, 0u);
 }
 
 TEST_F(VirtualDeviceTest, BuffersSurviveStopAndCloseReleasesThem)
