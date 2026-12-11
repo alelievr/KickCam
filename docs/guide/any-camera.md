@@ -157,7 +157,11 @@ exposure.set(value_us, kickcam::steady_clock::now() + std::chrono::milliseconds{
 After a step, check `exposure.status()`. A busy request stays queued until the
 device accepts. Expiry while queued gives `RequestStatus::timed_out`. On
 `RequestStatus::failed`, log `exposure.error().message()`. `set()` takes
-`int64_t`, `double` or `bool`; `set_text()` takes the value as text for any
+`int64_t`, `double` or `bool`. A `double` also sets an integer feature, such as
+a `Gain` that is an Integer on one camera and a Float on another, when the
+value is whole: else the request fails with `Errc::out_of_range`, as for a
+value off the increment. `genapi::set_number()` does the same directly.
+`set_text()` takes the value as text for any
 kind of feature, as `genapi::set_from_text()` does, and text that does not
 parse fails the request when it runs. `execute()` runs a command and `get()`
 reads a value into `value_int()`, `value_float()` or `value_bool()`.

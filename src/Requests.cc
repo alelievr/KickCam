@@ -141,13 +141,17 @@ namespace kickcam
                 {
                     return enumeration->set_int(int_);
                 }
+                if (auto* number = dynamic_cast<genapi::Float*>(&feature_))
+                {
+                    return number->set(static_cast<double>(int_));
+                }
                 break;
             }
             case Operation::set_float:
             {
-                if (auto* number = dynamic_cast<genapi::Float*>(&feature_))
+                if (dynamic_cast<genapi::Float*>(&feature_) != nullptr or dynamic_cast<genapi::Integer*>(&feature_) != nullptr)
                 {
-                    return number->set(float_);
+                    return genapi::set_number(feature_, float_);
                 }
                 break;
             }
@@ -175,7 +179,12 @@ namespace kickcam
             {
                 if (auto* integer = dynamic_cast<genapi::Integer*>(&feature_))
                 {
-                    return store(integer->get(), int_);
+                    auto value = integer->get();
+                    if (value)
+                    {
+                        float_ = static_cast<double>(*value);
+                    }
+                    return store(value, int_);
                 }
                 if (auto* enumeration = dynamic_cast<genapi::Enumeration*>(&feature_))
                 {

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "helpers.h"
 
 using namespace kickcam;
@@ -50,6 +52,31 @@ TEST_F(SetFromText, NamesTheFeatureInEachError)
     EXPECT_TRUE(set_from_text(*map, "Mode", "Medium").error().detail.starts_with("Mode=Medium: "));
     EXPECT_TRUE(set_from_text(*map, "Height", "16").error().detail.starts_with("Height=16: "));
     EXPECT_EQ(port.memory[0], 0);
+}
+
+TEST_F(SetFromText, AnIntegerTakesAWholeDecimal)
+{
+    EXPECT_TRUE(set_from_text(*map, "Width", "40.0"));
+    EXPECT_EQ(port.memory[0], 40);
+    auto fractional = set_from_text(*map, "Width", "40.5");
+    ASSERT_FALSE(fractional);
+    EXPECT_EQ(fractional.error().code, Errc::out_of_range);
+    EXPECT_TRUE(fractional.error().detail.starts_with("Width=40.5: ")) << fractional.error().detail;
+    EXPECT_EQ(port.memory[0], 40);
+}
+
+TEST_F(SetFromText, SetNumberWritesAnIntegerOrAFloat)
+{
+    EXPECT_TRUE(set_number(*map->get("Width"), 48.0));
+    EXPECT_EQ(port.memory[0], 48);
+    EXPECT_TRUE(set_number(*map->get("Exposure"), 12.25));
+    EXPECT_EQ(map->get<Float>("Exposure")->get(), 12.25);
+    EXPECT_EQ(set_number(*map->get("Width"), 48.5).error().detail, "Width 48.5 is not an integer");
+    EXPECT_EQ(set_number(*map->get("Width"), std::nan("")).error().code, Errc::out_of_range);
+    EXPECT_EQ(set_number(*map->get("Width"), 1e19).error().code, Errc::out_of_range);
+    EXPECT_EQ(set_number(*map->get("Width"), 8.0).error().code, Errc::out_of_range); // below the minimum
+    EXPECT_EQ(set_number(*map->get("Mode"), 1.0).error().code, Errc::not_available);
+    EXPECT_EQ(port.memory[0], 48);
 }
 
 TEST_F(SetFromText, KeepsTheErrorCode)

@@ -71,10 +71,14 @@ namespace kickcam::genapi
         std::unordered_map<std::string_view, Node*> index_; // keys are views of each node's own name
     };
 
-    // Parses numbers in the C locale. Booleans accept true/false, True/False or 1/0. Enumerations take an entry name
-    // and strings take the text as given. Commands ignore the text. The detail names the feature and value; the code
-    // is Errc::invalid_value for text that does not parse, Errc::not_available for a register or category, else the
-    // write's.
+    // A Float or an Integer feature. An Integer takes a whole value only: else Errc::out_of_range, as for a value off
+    // its increment. Errc::not_available for another kind of feature.
+    result<void> set_number(Node& feature, double value);
+
+    // Parses numbers in the C locale: an Integer also takes a whole decimal such as 12.0, as set_number does. Booleans
+    // accept true/false, True/False or 1/0. Enumerations take an entry name and strings take the text as given.
+    // Commands ignore the text. The detail names the feature and value; the code is Errc::invalid_value for text that
+    // does not parse, Errc::not_available for a register or category, else the write's.
     result<void> set_from_text(Node& feature, std::string_view text);
 
     // Errc::not_available when the map has no such feature.
