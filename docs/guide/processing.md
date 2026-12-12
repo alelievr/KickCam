@@ -498,7 +498,9 @@ to correct, with the identity matrix and usually `Curve::srgb`.
    quarters or all of it with `black_offsets`, and keeps the share with the
    lowest colour error. Copy `gains`, `matrix` and `black_offsets` into
    `Settings`. `before` and `after` give the CIE76 mean and max over the
-   patches used, after balancing, before and after the matrix.
+   patches used, after balancing, before and after the matrix. `patches`
+   gives each patch used in both states, in linear sRGB scaled to the
+   references, with its error.
 
 ```cpp
 kickcam::processing::Patches patches;
