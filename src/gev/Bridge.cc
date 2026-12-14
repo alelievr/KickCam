@@ -199,7 +199,6 @@ namespace kickcam::gev
                 {
                     stream_->queue(buffer);
                 }
-                last_block_.reset();
                 return {};
             }
 
@@ -279,7 +278,14 @@ namespace kickcam::gev
 
             Counters counters() const override
             {
-                return counters_;
+                Counters counters = counters_;
+                if (stream_)
+                {
+                    StreamStatus const status = stream_->status();
+                    counters.source_dropped += status.frames_dropped;
+                    counters.source_missed += status.frames_missed;
+                }
+                return counters;
             }
 
             Server& server() override
@@ -318,6 +324,9 @@ namespace kickcam::gev
                 {
                     return closed;
                 }
+                StreamStatus const status = stream_->status();
+                counters_.source_dropped += status.frames_dropped;
+                counters_.source_missed += status.frames_missed;
                 stream_.reset();
                 for (auto& buffer : pool_)
                 {
@@ -369,12 +378,6 @@ namespace kickcam::gev
                     }
                     return std::unexpected(frame.error());
                 }
-                if (last_block_ and frame->block_id > *last_block_ + 1)
-                {
-                    counters_.source_gaps += frame->block_id - *last_block_ - 1;
-                }
-                last_block_ = frame->block_id;
-
                 if (frame->status != FrameStatus::complete)
                 {
                     ++counters_.incomplete;
@@ -418,7 +421,6 @@ namespace kickcam::gev
             std::unique_ptr<kickcam::Stream> stream_;
             Counters counters_{};
             uint64_t closures_{0};
-            std::optional<uint64_t> last_block_;
             bool commands_left_{false};
             bool starting_{false};
             steady_clock::time_point retry_at_{};

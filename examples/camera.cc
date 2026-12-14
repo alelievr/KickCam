@@ -108,5 +108,25 @@ int main(int argc, char* argv[])
             deadline = steady_clock::now() + PATIENCE;
         }
     }
-    return 0;
+
+    acquisition->camera()->stop();
+    while (true)
+    {
+        std::array const set{readiness(*acquisition)};
+        if (auto waited = wait_any(set, ready, steady_clock::now() + PATIENCE); not waited)
+        {
+            std::println(stderr, "wait: {}", waited.error().message());
+            return 1;
+        }
+        auto stepped = acquisition->step();
+        if (stepped)
+        {
+            return 0;
+        }
+        if (stepped.error() != Errc::again)
+        {
+            std::println(stderr, "stop: {}", stepped.error().message());
+            return 1;
+        }
+    }
 }

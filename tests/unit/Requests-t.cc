@@ -360,6 +360,32 @@ TEST_F(RequestQueue, ReadsAndWritesEveryFeatureType)
     EXPECT_EQ(mode_command.value_int(), 2);
 }
 
+TEST_F(RequestQueue, NumbersCrossBetweenIntegerAndFloatFeatures)
+{
+    Request width_command{queue, feature("Width")};
+    Request gain_command{queue, feature("Gain")};
+    width_command.set(640.0, T0 + 1s);
+    gain_command.set(int64_t{12}, T0 + 1s);
+    queue.step(T0);
+    queue.step(T0);
+    EXPECT_EQ(width_command.status(), RequestStatus::done);
+    EXPECT_EQ(width(), 640);
+    EXPECT_EQ(gain_command.status(), RequestStatus::done);
+    EXPECT_EQ(map->get<genapi::Float>("Gain")->get(), 12.0);
+
+    width_command.set(640.5, T0 + 1s);
+    queue.step(T0);
+    EXPECT_EQ(width_command.status(), RequestStatus::failed);
+    EXPECT_EQ(width_command.error(), Errc::out_of_range);
+    EXPECT_EQ(width_command.error().detail, "Width 640.5 is not an integer");
+    EXPECT_EQ(width(), 640);
+
+    width_command.get(T0 + 1s);
+    queue.step(T0);
+    EXPECT_EQ(width_command.value_int(), 640);
+    EXPECT_EQ(width_command.value_float(), 640.0);
+}
+
 TEST_F(RequestQueue, SetsAnyFeatureFromTextWhenItRuns)
 {
     Request width_command{queue, feature("Width")};

@@ -28,6 +28,7 @@ add_executable(kickcam_unit
     unit/Error-t.cc
     unit/GencpStatus-t.cc
     unit/Readiness-t.cc
+    unit/Stream-t.cc
     unit/Text-t.cc
     unit/VirtualDevice-t.cc
     unit/VirtualRegisters-t.cc

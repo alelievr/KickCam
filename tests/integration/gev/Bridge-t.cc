@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <array>
 #include <deque>
 #include <memory>
@@ -153,6 +154,7 @@ namespace
         int64_t width{64};
         int64_t height{48};
         int start_busy{0};             // AcquisitionStart answers busy this many times
+        std::atomic<uint64_t> skip{0}; // block ids the next frame skips
         std::error_code stop_failure;  // of AcquisitionStop
         std::error_code close_failure; // of the stream's close
 
@@ -185,7 +187,9 @@ namespace
             {
                 return make_unexpected(Errc::timeout);
             }
-            ++block_id_;
+            uint64_t const skipped = source_.skip.exchange(0);
+            missed_ += skipped;
+            block_id_ += skipped + 1;
             if (buffers_.empty())
             {
                 return make_unexpected(Errc::timeout);
@@ -231,6 +235,11 @@ namespace
             return {};
         }
 
+        StreamStatus current_status() const override
+        {
+            return {.frames_missed = missed_};
+        }
+
         Readiness current_readiness() const override
         {
             descriptor_.fd = -1;
@@ -245,6 +254,7 @@ namespace
         FakeSource& source_;
         std::deque<std::span<uint8_t>> buffers_;
         uint64_t block_id_{0};
+        uint64_t missed_{0};
         mutable pollfd descriptor_{-1, POLLIN, 0};
     };
 }
@@ -465,7 +475,8 @@ TEST_F(BridgeTest, StreamsFramesByteForByte)
     EXPECT_EQ(counters.bytes, 10 * size);
     EXPECT_EQ(counters.incomplete, 0u);
     EXPECT_EQ(counters.unsent, 0u);
-    EXPECT_EQ(counters.source_gaps, 0u);
+    EXPECT_EQ(counters.source_dropped, 0u);
+    EXPECT_EQ(counters.source_missed, 0u);
 }
 
 TEST_F(BridgeTest, HeartbeatExpiryStopsTheSource)
@@ -576,7 +587,7 @@ TEST_F(OneBufferBridgeTest, TheSourceKeepsItsBufferWhileAFrameIsPacedOut)
     camera.reset();
     peer.reset();
     EXPECT_EQ(bridge->counters().frames, 2u);
-    EXPECT_EQ(bridge->counters().source_gaps, 0u);
+    EXPECT_EQ(bridge->counters().source_missed, 0u);
 }
 
 TEST_F(BridgeTest, RefusesBufferCountsAndPacketSizesOutOfRange)
@@ -616,6 +627,31 @@ TEST_F(BridgeTest, DropsAFrameTheSystemRefusesToSend)
     peer.reset();
     EXPECT_EQ(bridge->counters().frames, 0u);
     EXPECT_EQ(bridge->counters().unsent, 1u);
+}
+
+TEST_F(BridgeTest, CountsTheSourceLossesAcrossStreamReopens)
+{
+    auto camera = open_camera();
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(camera->device().take_control(false));
+    ASSERT_TRUE(node<genapi::Integer>(*camera, "TLParamsLocked").set(1));
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+    source.skip = 2;
+    source.fire();
+    ASSERT_NO_FATAL_FAILURE(source.wait_taken());
+
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStop").execute());
+    ASSERT_TRUE(node<genapi::Integer>(*camera, "TLParamsLocked").set(0));
+    ASSERT_TRUE(node<genapi::Integer>(*camera, "Width").set(128)); // a larger payload reopens the source stream
+    ASSERT_TRUE(node<genapi::Integer>(*camera, "TLParamsLocked").set(1));
+    ASSERT_TRUE(node<genapi::Command>(*camera, "AcquisitionStart").execute());
+    source.skip = 1;
+    source.fire();
+    ASSERT_NO_FATAL_FAILURE(source.wait_taken());
+    camera.reset();
+    peer.reset();
+    EXPECT_EQ(bridge->counters().source_missed, 3u);
+    EXPECT_EQ(bridge->counters().source_dropped, 0u);
 }
 
 TEST_F(StuckSourceBridgeTest, AStopThatFailsOnControlLossFailsTheStep)

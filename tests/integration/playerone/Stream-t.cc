@@ -323,7 +323,7 @@ TEST_F(PlayerOneStream, SmallBuffersComeBackUnused)
     EXPECT_EQ(frame->buffer.data(), buffers[1].data());
 }
 
-TEST_F(PlayerOneStream, CounterGapsCountAsDrops)
+TEST_F(PlayerOneStream, CounterGapsCountAsMissed)
 {
     camera->skipped = {1, 2};
     for (int i = 0; i < 2; ++i)
@@ -336,6 +336,8 @@ TEST_F(PlayerOneStream, CounterGapsCountAsDrops)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->block_id, 4u);
     EXPECT_TRUE(holds(*frame, 3));
+    EXPECT_EQ(stream->status().frames_missed, 2u);
+    EXPECT_EQ(stream->status().frames_dropped, 0u);
 }
 
 TEST_F(PlayerOneStream, AFailedRestartReturnsTheAbortedFrameAndRunsAgainFromWait)
@@ -473,7 +475,7 @@ TEST_F(PlayerOneStream, MalformedFramesAbortAndRestart)
     EXPECT_EQ(camera->starts, 3u);
     StreamStatus const status = stream->status();
     EXPECT_EQ(status.frames_complete, 3u);
-    EXPECT_EQ(status.frames_incomplete, 2u);
+    EXPECT_EQ(status.frames_aborted, 2u);
     EXPECT_EQ(status.frames_dropped, 0u);
 }
 

@@ -157,7 +157,11 @@ exposure.set(value_us, kickcam::steady_clock::now() + std::chrono::milliseconds{
 After a step, check `exposure.status()`. A busy request stays queued until the
 device accepts. Expiry while queued gives `RequestStatus::timed_out`. On
 `RequestStatus::failed`, log `exposure.error().message()`. `set()` takes
-`int64_t`, `double` or `bool`; `set_text()` takes the value as text for any
+`int64_t`, `double` or `bool`. A `double` also sets an integer feature, such as
+a `Gain` that is an Integer on one camera and a Float on another, when the
+value is whole: else the request fails with `Errc::out_of_range`, as for a
+value off the increment. `genapi::set_number()` does the same directly.
+`set_text()` takes the value as text for any
 kind of feature, as `genapi::set_from_text()` does, and text that does not
 parse fails the request when it runs. `execute()` runs a command and `get()`
 reads a value into `value_int()`, `value_float()` or `value_bool()`.
@@ -175,6 +179,10 @@ close still follows its backend's [buffer lifetime
 rules](../architecture.md#own-the-buffers-through-close). Reconnect by opening
 a new camera. A typed `gev::Device` has the same `abandon()`.
 
+A stream whose `wait()` returned `Errc::device_lost` reports it in `lost()`.
+An `Acquisition` then abandons its camera by itself, at its next step or at
+destruction.
+
 ## Acquire step by step
 
 `Acquisition` in `kickcam/Acquisition.h` takes one camera from open to frames.
@@ -191,6 +199,7 @@ request. The acquisition sizes and owns its buffers from `PayloadSize`.
 | `configured` | Starts. Read `camera()->features()` first to check the geometry, or destroy the acquisition to give up. |
 | `starting` | Reads `PayloadSize` and starts the camera, then one camera step |
 | `streaming` | `camera()->step()`: heartbeat and one queued request |
+| `stopped` | After `camera()->stop()`: one phase of the stop, then the heartbeat and one queued request. `stream()` is `nullptr`. |
 | `failed` | Returns the same error again |
 
 `step()` returns `Errc::again` until streaming, then success. Any other error
@@ -206,8 +215,22 @@ if (acquisition->state() == kickcam::Acquisition::State::configured and not geom
 {
     // destroy it, or report the mismatch
 }
-if (stepped)
+if (kickcam::Stream* stream = acquisition->stream())
 {
-    serve_frames(*acquisition->stream()); // wait(0ns), then queue each buffer back
+    serve_frames(*stream); // wait(0ns) or newest(), then queue each buffer back
 }
 ```
+
+## Stop an acquisition
+
+Destroying an acquisition stops its camera, but a destructor cannot wait for a
+busy device. To stop cleanly, call `camera()->stop()`, step the acquisition
+when its readiness is due until `step()` succeeds, then destroy it. The state
+is `stopped` from the call on. `camera()->start(buffers())` streams again
+instead.
+
+Giving up on a device that went silent is the caller's choice: call
+`camera()->abandon()` before destroying the acquisition, and no device write
+waits for its timeout. On GigE Vision, abandon also skips the control release:
+an immediate reopen can get `Errc::access_denied` until the device's heartbeat
+timeout expires, 3 s by default.

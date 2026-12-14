@@ -143,6 +143,7 @@ namespace kickcam::uvc::v4l2
                     return fail(std::exchange(streamon_error, 0));
                 }
                 streaming = true;
+                sequence = 0;
                 return 0;
             }
             case VIDIOC_STREAMOFF:

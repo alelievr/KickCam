@@ -40,7 +40,8 @@ namespace kickcam
 
         // The deadline is absolute. Resubmission replaces the value and deadline without changing queue position. After
         // device loss, submissions fail with Errc::device_lost. Use int64_t for integers and enumeration values, double
-        // for floats and bool for booleans.
+        // for floats and bool for booleans. int64_t also sets a float, and double an integer, as genapi::set_number
+        // does: a value that is not whole fails with Errc::out_of_range.
         template<typename T>
         requires std::same_as<T, int64_t> or std::same_as<T, double> or std::same_as<T, bool>
         void set(T value, steady_clock::time_point deadline)
@@ -60,7 +61,7 @@ namespace kickcam
         RequestStatus status() const;
         Error const& error() const;
         int64_t value_int() const;
-        double value_float() const;
+        double value_float() const; // also an integer's value
         bool value_bool() const;
 
     private:

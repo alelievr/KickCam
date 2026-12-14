@@ -36,7 +36,7 @@ namespace kickcam::uvc::v4l2
     // Takes capture_timestamp and capture_event from a monotonic driver timestamp; leaves device_timestamp at 0. The
     // caller sets host_timestamp and supplies the full payload in buffer.
     Frame frame_of(v4l2_buffer const& dequeued, v4l2_pix_format const& format, Driver driver, std::span<uint8_t> buffer,
-                   uint64_t previous);
+                   uint64_t block_id);
 }
 
 #endif

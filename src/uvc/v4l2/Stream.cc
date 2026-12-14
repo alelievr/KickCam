@@ -133,12 +133,13 @@ namespace kickcam::uvc::v4l2
                     auto done = io(fd_, VIDIOC_DQBUF, &dequeued);
                     if (done)
                     {
+                        uint64_t const block_id = numbered(dequeued.sequence);
                         if (not copy_)
                         {
                             assert(dequeued.index < SLOTS);
                             Slot& slot = slots_[dequeued.index];
                             slot.state = State::idle;
-                            Frame frame = frame_in(dequeued, slot.buffer);
+                            Frame frame = frame_in(dequeued, slot.buffer, block_id);
                             fit(frame, slot.buffer.size());
                             frame = delivered(frame);
                             auto fed = feed();
@@ -152,7 +153,7 @@ namespace kickcam::uvc::v4l2
                         Frame frame{};
                         if (slot != nullptr)
                         {
-                            frame = frame_in(dequeued, slot->buffer);
+                            frame = frame_in(dequeued, slot->buffer, block_id);
                         }
                         // Prequeued driver buffers can capture frames before the caller queues a buffer.
                         bool const stamped = frame.capture_timestamp != steady_clock::time_point{};
@@ -239,7 +240,7 @@ namespace kickcam::uvc::v4l2
 
             StreamStatus current_status() const override
             {
-                StreamStatus status{.frames_dropped = frames_dropped_};
+                StreamStatus status{.frames_dropped = frames_dropped_, .frames_missed = frames_missed_};
                 if (copy_)
                 {
                     status.capture_mode = CaptureMode::copy;
@@ -523,14 +524,27 @@ namespace kickcam::uvc::v4l2
 
             // tegra-video on Jetson Thor (L4T R39.2) labels system-counter timestamps monotonic. They run about 18 s
             // ahead.
-            Frame frame_in(v4l2_buffer const& dequeued, std::span<uint8_t> buffer) const
+            Frame frame_in(v4l2_buffer const& dequeued, std::span<uint8_t> buffer, uint64_t block_id) const
             {
-                Frame frame = frame_of(dequeued, format_, node_.driver(), buffer, last_block_id_);
+                Frame frame = frame_of(dequeued, format_, node_.driver(), buffer, block_id);
                 if (node_.driver() == Driver::tegra and frame.capture_timestamp != steady_clock::time_point{})
                 {
                     frame.capture_timestamp -= counter_ahead();
                 }
                 return frame;
+            }
+
+            // Every dequeued buffer advances the numbering, also one dropped for lack of a caller buffer: a gap is a
+            // frame the kernel or the device discarded.
+            uint64_t numbered(uint32_t sequence)
+            {
+                uint64_t const block_id = block_id_of(last_block_id_, sequence);
+                if (last_block_id_ != 0 and block_id > last_block_id_)
+                {
+                    frames_missed_ += block_id - last_block_id_ - 1;
+                }
+                last_block_id_ = block_id;
+                return block_id;
             }
 
             static void fit(Frame& frame, std::size_t room)
@@ -545,7 +559,6 @@ namespace kickcam::uvc::v4l2
             Frame delivered(Frame frame)
             {
                 frame.host_timestamp = steady_clock::now();
-                last_block_id_ = frame.block_id;
                 auto applied = node_.frames_flow();
                 if (not applied and not failed_.code)
                 {
@@ -567,6 +580,7 @@ namespace kickcam::uvc::v4l2
             uint64_t next_order_{0};
             uint64_t last_block_id_{0};
             uint64_t frames_dropped_{0};
+            uint64_t frames_missed_{0};
             v4l2_pix_format format_{};
             Error failed_{}; // after a frame was delivered: comes from the next wait
         };

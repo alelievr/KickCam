@@ -61,7 +61,9 @@ namespace kickcam::realsense
             StreamStatus current_status() const override
             {
                 StreamStatus const video = frames_->status();
-                return {.capture_mode = video.capture_mode, .frames_dropped = video.frames_dropped};
+                return {.capture_mode = video.capture_mode,
+                        .frames_dropped = video.frames_dropped,
+                        .frames_missed = video.frames_missed};
             }
 
             // Streams the D4XX metadata of fd's node. Without it, the stream goes on without metadata.

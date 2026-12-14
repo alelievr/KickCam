@@ -426,8 +426,9 @@ TEST_F(ReceiveTest, CountsCompleteIncompleteAndDroppedFrames)
 
     StreamStatus const status = stream->status();
     EXPECT_EQ(status.frames_complete, 1u);
-    EXPECT_EQ(status.frames_incomplete, 1u);
+    EXPECT_EQ(status.frames_missing_packets, 1u);
     EXPECT_EQ(status.frames_dropped, 1u);
+    EXPECT_EQ(status.frames_missed, 0u);
     EXPECT_EQ(status.packet_size, 1400u);
     EXPECT_GT(status.receive_buffer, 0);
 }
@@ -455,6 +456,50 @@ TEST_F(ReceiveTest, FollowsBlockIdsThatRestartWithTheAcquisition)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->block_id, 1u);
     EXPECT_EQ(frame->status, FrameStatus::complete);
+    EXPECT_EQ(stream->status().frames_missed, 0u);
+}
+
+TEST_F(ReceiveTest, CountsSkippedBlockIdsAsMissed)
+{
+    std::vector<uint8_t> second(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    fake.send_frame({.block_id = 1, .payload = pattern(3000)});
+    fake.send_frame({.block_id = 4, .payload = pattern(3000)});
+    ASSERT_TRUE(stream->wait(1s));
+    ASSERT_TRUE(stream->wait(1s));
+    EXPECT_EQ(stream->status().frames_missed, 2u);
+}
+
+TEST_F(ReceiveTest, CountsMissedBlocksAcrossTheLegacyWrap)
+{
+    std::vector<uint8_t> second(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    fake.send_frame({.block_id = 65533, .payload = pattern(3000)});
+    fake.send_frame({.block_id = 2, .payload = pattern(3000)}); // 65534, 65535 and 1 missed: the wrap skips 0
+    ASSERT_TRUE(stream->wait(1s));
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 2u);
+    EXPECT_EQ(stream->status().frames_missed, 3u);
+}
+
+TEST_F(ReceiveTest, ANumberingRestartFarFromTheLastIdCountsNoGap)
+{
+    std::vector<uint8_t> second(16384);
+    std::vector<uint8_t> third(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    stream->queue(third);
+    fake.send_frame({.block_id = 40000, .payload = pattern(3000)});
+    fake.send_frame({.block_id = 1, .payload = pattern(3000)});
+    fake.send_frame({.block_id = 2, .payload = pattern(3000)});
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(stream->wait(1s));
+    }
+    EXPECT_EQ(stream->status().frames_missed, 0u);
 }
 
 TEST_F(ReceiveTest, DropsTheRestOfABlockThatFoundNoBuffer)
@@ -553,7 +598,7 @@ TEST_F(ReceiveTest, AbortsAFrameWithAShortPacketInsideItsPayload)
     auto frame = stream->wait(1s);
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->status, FrameStatus::aborted);
-    EXPECT_EQ(stream->status().frames_incomplete, 1u);
+    EXPECT_EQ(stream->status().frames_aborted, 1u);
 }
 
 TEST_F(ReceiveTest, KeepsTheFirstCopyOfADuplicatePacket)

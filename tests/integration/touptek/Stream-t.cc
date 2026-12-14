@@ -205,7 +205,7 @@ TEST_F(TouptekStream, TheStreamGetsBackInStepWithoutCancelling)
     EXPECT_EQ(camera->discards, discards);
     StreamStatus const status = stream->status();
     EXPECT_EQ(status.frames_complete, 6u);
-    EXPECT_EQ(status.frames_incomplete, 2u); // the buffers discarded to get back in step
+    EXPECT_EQ(status.frames_missing_packets, 2u); // the buffers discarded to get back in step
     EXPECT_EQ(status.frames_dropped, 0u);
 }
 

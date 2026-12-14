@@ -194,6 +194,11 @@ namespace kickcam::u3v
             }
 
         private:
+            StreamStatus current_status() const override
+            {
+                return {.frames_missed = frames_missed_};
+            }
+
             Readiness current_readiness() const override
             {
                 descriptor_ = usb_.descriptor();
@@ -415,6 +420,12 @@ namespace kickcam::u3v
                 frame = *checked;
                 frame.buffer = buffer;
                 frame.host_timestamp = steady_clock::now();
+                // An id at or below the previous one is the numbering restarting, as at block 0 after recovery.
+                if (last_block_id_ and frame.block_id > *last_block_id_)
+                {
+                    frames_missed_ += frame.block_id - *last_block_id_ - 1;
+                }
+                last_block_id_ = frame.block_id;
                 return true;
             }
 
@@ -526,6 +537,8 @@ namespace kickcam::u3v
             bool stalled_{false};
             bool lost_{false};
             bool closed_{false};
+            std::optional<uint64_t> last_block_id_;
+            uint64_t frames_missed_{0};
         };
     }
 

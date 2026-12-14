@@ -75,8 +75,9 @@ TEST(RealSenseStream, ReportsTheStatusOfItsVideoNode)
     StreamStatus const status = (*stream)->status();
     EXPECT_EQ(status.capture_mode, CaptureMode::copy);
     EXPECT_EQ(status.frames_complete, 1u);
-    EXPECT_EQ(status.frames_incomplete, 0u);
+    EXPECT_EQ(status.frames_missing_packets, 0u);
     EXPECT_EQ(status.frames_dropped, 1u);
+    EXPECT_EQ(status.frames_missed, 0u);
     stream->reset();
     uvc::v4l2::fake_driver = nullptr;
 }

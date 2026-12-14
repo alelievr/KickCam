@@ -37,8 +37,8 @@ build/kickcam_receive uvc:/dev/video0 touptek:4-1
 
 Streams up to eight cameras from one thread, each through an `Acquisition`.
 It takes the identifiers the dump takes. Each second it reports throughput,
-incomplete frames, skipped block IDs, and the packet size and socket receive
-buffer from `Stream::status()`.
+incomplete frames, and from `Stream::status()` the frames dropped and missed, the
+packet size and the socket receive buffer.
 
 - `--timeout MS` sets the GigE discovery window (default 1000 ms).
 - `--packet-size N` caps GigE packet negotiation, the interface MTU by default.
@@ -74,8 +74,9 @@ build/kickcam_viewer /dev/video0 --backend cpu
 ```
 
 Select a camera and press Start. The window shows the latest complete frame,
-frame rate, status counts and gaps in block IDs. Discovery runs on the GUI
-thread. Its GigE timeout defaults to 1000 ms (`--timeout MS`).
+frame rate, the stream counters and a warning when the last second lost
+frames. Discovery runs on the GUI thread. Its GigE timeout defaults to 1000 ms
+(`--timeout MS`).
 
 Stop acquisition before changing format or resolution. The available frame
 sizes can change with the format. Start reads `PayloadSize` and fits the

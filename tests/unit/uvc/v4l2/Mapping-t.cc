@@ -158,7 +158,7 @@ TEST(Mapping, BlockIdWidensAcrossTheWrap)
 TEST(Mapping, FrameOfARawBuffer)
 {
     std::vector<uint8_t> memory(640 * 2 * 480);
-    Frame const frame = frame_of(dequeued(41, 614400, V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), pix(V4L2_PIX_FMT_YUYV, 640, 480, 1280), Driver::other, memory, 41);
+    Frame const frame = frame_of(dequeued(41, 614400, V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), pix(V4L2_PIX_FMT_YUYV, 640, 480, 1280), Driver::other, memory, 42);
     EXPECT_EQ(frame.buffer.data(), memory.data());
     EXPECT_EQ(frame.buffer.size(), memory.size());
     EXPECT_EQ(frame.size, 614400u);
@@ -207,7 +207,7 @@ TEST(Mapping, FramePaddingComesFromTheLineLength)
 TEST(Mapping, FrameOfACompressedBuffer)
 {
     std::vector<uint8_t> memory(1 << 20);
-    Frame const frame = frame_of(dequeued(0, 123456, V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), pix(V4L2_PIX_FMT_MJPEG, 1280, 720, 0), Driver::other, memory, 0);
+    Frame const frame = frame_of(dequeued(0, 123456, V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC), pix(V4L2_PIX_FMT_MJPEG, 1280, 720, 0), Driver::other, memory, 1);
     EXPECT_EQ(frame.size, 123456u);
     EXPECT_EQ(frame.pixel_format, pfnc::JPEG);
     EXPECT_EQ(frame.block_id, 1u);

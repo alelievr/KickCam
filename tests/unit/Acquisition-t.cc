@@ -225,6 +225,54 @@ TEST(Acquisition, ALostDeviceIsFinal)
     EXPECT_EQ(error_of(acquisition.step()), Errc::device_lost);
 }
 
+TEST(Acquisition, AStreamThatReportsTheLossAbandonsTheCamera)
+{
+    Sensor sensor;
+    Acquisition acquisition = open(sensor, {});
+    ASSERT_TRUE(step_until(acquisition, State::streaming));
+    sensor.device.lose();
+    EXPECT_EQ(error_of(acquisition.stream()->wait(0ns)), Errc::device_lost);
+    EXPECT_TRUE(acquisition.stream()->lost());
+
+    auto stepped = acquisition.step();
+    ASSERT_FALSE(stepped);
+    EXPECT_EQ(stepped.error(), Errc::device_lost);
+    EXPECT_EQ(stepped.error().detail, "stream"); // before the camera step notices
+    EXPECT_EQ(acquisition.state(), State::failed);
+    Request request{acquisition.camera()->requests(), *acquisition.camera()->features().get("Gain")};
+    request.set(int64_t{1}, steady_clock::time_point::max());
+    EXPECT_EQ(request.status(), RequestStatus::failed);
+    EXPECT_EQ(request.error(), Errc::device_lost);
+}
+
+TEST(Acquisition, ACameraStopEndsStoppedAndCanStartAgain)
+{
+    Sensor sensor;
+    Acquisition acquisition = open(sensor, {});
+    ASSERT_TRUE(step_until(acquisition, State::streaming));
+    acquisition.camera()->stop();
+    EXPECT_EQ(acquisition.state(), State::stopped);
+    EXPECT_EQ(acquisition.stream(), nullptr);
+
+    result<void> stepped = make_unexpected(Errc::again);
+    for (int i = 0; i < 16 and not stepped; ++i)
+    {
+        stepped = acquisition.step();
+        ASSERT_TRUE(stepped or stepped.error() == Errc::again) << stepped.error().message();
+        EXPECT_EQ(acquisition.state(), State::stopped);
+        EXPECT_EQ(acquisition.stream(), nullptr);
+    }
+    ASSERT_TRUE(stepped);
+    EXPECT_FALSE(sensor.device.acquiring());
+
+    acquisition.camera()->start(acquisition.buffers());
+    ASSERT_TRUE(step_until(acquisition, State::streaming));
+    ASSERT_TRUE(sensor.push(1));
+    auto frame = acquisition.stream()->wait(0ns);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 1u);
+}
+
 TEST(Acquisition, RefusesNoBuffersAndPassesOpenErrorsThrough)
 {
     Sensor sensor;

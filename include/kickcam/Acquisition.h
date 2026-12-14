@@ -44,6 +44,7 @@ namespace kickcam
             configured,  // the next step starts: check the geometry here, or destroy the acquisition to give up
             starting,    // PayloadSize, then the camera's start
             streaming,
+            stopped, // after camera()->stop(): step until it ends, then destroy the acquisition or start the camera again
             failed,
         };
 
@@ -59,7 +60,8 @@ namespace kickcam
 
         // Errc::again until streaming: call again when readiness is due. Any other error is final: the state becomes
         // failed and later steps return the same error. Reopening is the caller's choice. A failure with
-        // Errc::device_lost or Errc::timeout abandons the camera.
+        // Errc::device_lost or Errc::timeout abandons the camera, as does a stream whose wait() returned
+        // Errc::device_lost, at the next step or at destruction.
         result<void> step(steady_clock::time_point now = steady_clock::now());
 
         State state() const;

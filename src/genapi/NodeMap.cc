@@ -1,3 +1,4 @@
+#include <cmath>
 #include <format>
 #include <utility>
 
@@ -39,17 +40,44 @@ namespace kickcam::genapi
         }
     }
 
+    result<void> set_number(Node& feature, double value)
+    {
+        if (auto* real = dynamic_cast<Float*>(&feature))
+        {
+            return real->set(value);
+        }
+        auto* integer = dynamic_cast<Integer*>(&feature);
+        if (integer == nullptr)
+        {
+            return make_unexpected(Errc::not_available, std::format("{} is not an integer or float", feature.name()));
+        }
+        // Bounds that keep the conversion exact. NaN fails the first comparison.
+        if (not (std::trunc(value) == value and value >= -0x1p63 and value < 0x1p63))
+        {
+            return make_unexpected(Errc::out_of_range, std::format("{} {} is not an integer", feature.name(), value));
+        }
+        return integer->set(static_cast<int64_t>(value));
+    }
+
     result<void> set_from_text(Node& feature, std::string_view text)
     {
         result<void> done = make_unexpected(Errc::not_available);
         if (auto* integer = dynamic_cast<Integer*>(&feature))
         {
             auto value = to_int(text);
-            if (not value)
+            auto real = to_double(text);
+            if (value)
+            {
+                done = integer->set(*value);
+            }
+            else if (real)
+            {
+                done = set_number(feature, *real);
+            }
+            else
             {
                 return unparsed(feature, text, "an integer");
             }
-            done = integer->set(*value);
         }
         else if (auto* real = dynamic_cast<Float*>(&feature))
         {

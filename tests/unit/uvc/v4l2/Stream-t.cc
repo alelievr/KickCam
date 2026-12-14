@@ -243,10 +243,36 @@ TEST_F(UvcNodeStream, ACopyCountsFramesInItsStatus)
 
     StreamStatus const status = stream->status();
     EXPECT_EQ(status.frames_complete, 1u);
-    EXPECT_EQ(status.frames_incomplete, 1u);
+    EXPECT_EQ(status.frames_too_large, 1u);
     EXPECT_EQ(status.frames_dropped, 1u);
+    EXPECT_EQ(status.frames_missed, 0u); // the dropped frame was dequeued
     EXPECT_EQ(status.packet_size, 0u);
     EXPECT_EQ(status.receive_buffer, 0);
+}
+
+TEST_F(UvcNodeStream, CountsSequenceGapsSinceStreamOn)
+{
+    open(CaptureMode::zero_copy);
+    stream->queue(buffer());
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.capture();
+    auto frame = stream->wait(0ns);
+    ASSERT_TRUE(frame);
+    fake.capture(); // no buffer in the driver: discarded, numbered
+    fake.capture();
+    stream->queue(frame->buffer);
+    fake.capture();
+    frame = stream->wait(0ns);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(stream->status().frames_missed, 2u);
+    EXPECT_EQ(stream->status().frames_dropped, 0u);
+
+    stream->queue(frame->buffer);
+    ASSERT_TRUE(command("AcquisitionStop"));
+    ASSERT_TRUE(command("AcquisitionStart"));
+    fake.capture(); // the sequence restarts at 0
+    ASSERT_TRUE(stream->wait(0ns));
+    EXPECT_EQ(stream->status().frames_missed, 2u);
 }
 
 TEST_F(UvcNodeStream, ACopyReportsADriverBufferItCannotGiveBack)

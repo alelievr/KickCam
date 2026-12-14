@@ -49,7 +49,8 @@ namespace
     {
         uint64_t complete{0};
         uint64_t incomplete{0};
-        uint64_t lost{0}; // block ids never delivered
+        uint64_t dropped{0};
+        uint64_t missed{0};
         uint64_t bytes{0};
         uint64_t decoded{0};
         uint64_t decode_failed{0};
@@ -62,9 +63,8 @@ namespace
         std::string name;
         std::optional<Acquisition> acquisition;
         std::optional<processing::Selector> decoder{};
-        bool extended_ids{false};
         bool lost{false};
-        uint64_t last_block{0};
+        StreamStatus reported{};
         Counters second{};
         Counters total{};
         genapi::Float* exposure{nullptr};
@@ -199,15 +199,6 @@ namespace
             return std::unexpected(std::format("open: {}", configured.error().message()));
         }
         genapi::NodeMap& features = remote.acquisition->camera()->features();
-        if (auto* mode = features.get<genapi::Enumeration>("GevGVSPExtendedIDMode"))
-        {
-            auto current = mode->get();
-            if (not current)
-            {
-                return std::unexpected(std::format("GevGVSPExtendedIDMode: {}", current.error().message()));
-            }
-            remote.extended_ids = *current == "On";
-        }
         if (options.decode)
         {
             char const* width_name = "WidthMax";
@@ -285,17 +276,6 @@ namespace
     void consume(Remote& remote, Frame const& frame)
     {
         Counters& counters = remote.second;
-        if (frame.block_id > remote.last_block and remote.last_block != 0)
-        {
-            counters.lost += frame.block_id - remote.last_block - 1;
-        }
-        else if (frame.block_id < remote.last_block and not remote.extended_ids)
-        {
-            // Legacy block IDs wrap from 65535 to 1 (GigE Vision 2.2, figure 24-3); extended IDs going back restart.
-            counters.lost += 0xFFFF - remote.last_block + frame.block_id - 1;
-        }
-        remote.last_block = frame.block_id;
-
         if (frame.status != FrameStatus::complete)
         {
             ++counters.incomplete;
@@ -328,26 +308,30 @@ namespace
 
     void report(Remote& remote, double seconds)
     {
-        Counters const& c = remote.second;
-        StreamStatus status{};
+        Counters& c = remote.second;
+        StreamStatus status = remote.reported;
         if (Stream const* stream = remote.acquisition->stream())
         {
             status = stream->status();
         }
+        c.dropped = status.frames_dropped - remote.reported.frames_dropped;
+        c.missed = status.frames_missed - remote.reported.frames_missed;
+        remote.reported = status;
         double mean = 0.0;
         if (c.decoded != 0)
         {
             mean = std::chrono::duration<double, std::milli>(c.decode_total).count() / static_cast<double>(c.decoded);
         }
-        std::println("{}: {:.1f} fps {:.1f} MB/s complete {} incomplete {} lost {} decode {} "
+        std::println("{}: {:.1f} fps {:.1f} MB/s complete {} incomplete {} dropped {} missed {} decode {} "
                      "mean {:.2f} max {:.2f} ms failed {} rcvbuf {} packet {}",
                      remote.name, static_cast<double>(c.complete) / seconds, static_cast<double>(c.bytes) / seconds / 1e6,
-                     c.complete, c.incomplete, c.lost, c.decoded, mean,
+                     c.complete, c.incomplete, c.dropped, c.missed, c.decoded, mean,
                      std::chrono::duration<double, std::milli>(c.decode_max).count(), c.decode_failed,
                      status.receive_buffer, status.packet_size);
         remote.total.complete += c.complete;
         remote.total.incomplete += c.incomplete;
-        remote.total.lost += c.lost;
+        remote.total.dropped += c.dropped;
+        remote.total.missed += c.missed;
         remote.second = Counters{};
     }
 }
@@ -487,8 +471,8 @@ int main(int argc, char* argv[])
     for (Remote& remote : remotes)
     {
         report(remote, seconds);
-        std::println("{} total: complete {} incomplete {} lost {}", remote.name, remote.total.complete,
-                     remote.total.incomplete, remote.total.lost);
+        std::println("{} total: complete {} incomplete {} dropped {} missed {}", remote.name, remote.total.complete,
+                     remote.total.incomplete, remote.total.dropped, remote.total.missed);
         report_writes(remote);
         stop_camera(remote);
     }

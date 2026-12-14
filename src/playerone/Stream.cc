@@ -237,7 +237,7 @@ namespace kickcam::playerone
         private:
             StreamStatus current_status() const override
             {
-                return {.frames_dropped = frames_dropped_};
+                return {.frames_dropped = frames_dropped_, .frames_missed = frames_missed_};
             }
 
             Readiness current_readiness() const override
@@ -587,7 +587,9 @@ namespace kickcam::playerone
                 first_ = (first_ + 1) % FRAMES;
                 --count_;
 
-                block_id_ += static_cast<uint8_t>(*counter - counter_) + 1u;
+                auto const missed = static_cast<uint8_t>(*counter - counter_);
+                frames_missed_ += missed;
+                block_id_ += missed + 1u;
                 counter_ = static_cast<uint8_t>(*counter + 1);
                 if (slot != nullptr)
                 {
@@ -660,6 +662,7 @@ namespace kickcam::playerone
             uint8_t counter_{0};
             uint64_t block_id_{0};
             uint64_t frames_dropped_{0};
+            uint64_t frames_missed_{0}; // the 8-bit counter hides gaps of 256 frames or more
             bool reset_{false}; // a transfer failed: the endpoint needs a reset once stopped
             Error failed_{}; // after a frame was delivered: comes from the next wait
             bool closed_{false};
