@@ -75,8 +75,18 @@ build/kickcam_viewer /dev/video0 --backend cpu
 
 Select a camera and press Start. The window shows the latest complete frame,
 frame rate, the stream counters and a warning when the last second lost
-frames. Discovery runs on the GUI thread. Its GigE timeout defaults to 1000 ms
-(`--timeout MS`).
+frames. The Display section sets black and white levels and a gamma, or
+derives them from each frame with "auto levels", and mirrors the image for a
+camera whose `ReverseX` or `ReverseY` does nothing. In the live view, the mouse
+wheel zooms around the cursor, a right
+drag pans and a right double-click fits the image again. The Settings tab
+lists every feature under the XML's `Root` category,
+with a name filter. Each read is a device round trip: values refresh on
+Refresh, after a write and after a start or stop. Save and Load write and read
+a parameter file, named after the camera's serial number by default, in the
+format of [parameter files](guide/any-camera.md#save-and-load-parameters);
+stop the acquisition first. Discovery runs on the GUI
+thread. Its GigE timeout defaults to 1000 ms (`--timeout MS`).
 
 Stop acquisition before changing format or resolution. The available frame
 sizes can change with the format. Start reads `PayloadSize` and fits the

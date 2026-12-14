@@ -36,6 +36,7 @@
 #include "Log.h"
 #include "Picker.h"
 #include "Pixels.h"
+#include "Settings.h"
 #include "finish.h"
 
 using namespace kickcam;
@@ -67,7 +68,7 @@ namespace
     }};
 
     constexpr uint32_t REFERENCE_SIZE = 64;
-    constexpr int BALANCE_STEPS = 10;
+    constexpr int BALANCE_STEPS = 30; // the most measurements of a one-shot balance, which ends once settled
 
     constexpr double HIGHLIGHTS = 0.02;
     constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
@@ -147,6 +148,12 @@ namespace
             log_.info(std::format("opened {}: {} backend, {}", model_, found.spec.substr(0, found.spec.find(':')), detail_));
             converter_ = display_.backend();
             log_.info(std::format("converter: {}", converter_));
+            std::string file = found.info.serial;
+            if (file.empty())
+            {
+                file = found.info.model;
+            }
+            settings_.set_file(std::format("{}.txt", file));
             exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
@@ -277,6 +284,10 @@ namespace
                 return;
             }
             last_frame_ = *latest;
+            if (auto_tone_)
+            {
+                adjust_tone(*latest);
+            }
             if (latest->width != display_.width() or latest->height != display_.height())
             {
                 reference_.reset();
@@ -312,7 +323,28 @@ namespace
             ImGui::SameLine();
             ImGui::BeginGroup();
             ImGui::BeginChild("image", ImVec2(-right, -250.0f * scale));
-            draw_image();
+            if (ImGui::BeginTabBar("views"))
+            {
+                if (ImGui::BeginTabItem("Live view"))
+                {
+                    draw_image();
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("Settings"))
+                {
+                    std::string message;
+                    if (settings_.draw(features(), message, locked()))
+                    {
+                        refresh_all();
+                    }
+                    if (not message.empty())
+                    {
+                        log_.error(message);
+                    }
+                    ImGui::EndTabItem();
+                }
+                ImGui::EndTabBar();
+            }
             ImGui::EndChild();
             ImGui::BeginChild("log", ImVec2(-right, 0.0f), ImGuiChildFlags_Borders);
             log_.draw();
@@ -483,6 +515,7 @@ namespace
 
         void refresh_all()
         {
+            settings_.invalidate();
             for (auto& feature : features_)
             {
                 refresh(feature);
@@ -553,12 +586,53 @@ namespace
             }
         }
 
+        void adjust_tone(Frame const& frame)
+        {
+            processing::Statistics statistics;
+            if (not processing::accumulate(frame, 0.0f, 1.0f, 0, frame.height, statistics))
+            {
+                return;
+            }
+            processing::Tone const current{display_.black_level(), display_.white_level(), display_.gamma()};
+            auto tone = tone_auto_.next(statistics, current);
+            if (not tone)
+            {
+                return;
+            }
+            display_.set_black_level(tone->black);
+            display_.set_white_level(tone->white);
+            display_.set_gamma(tone->gamma);
+        }
+
         void refresh_balance()
         {
             for (Colour colour : COLOURS)
             {
                 balance_[channel(colour)] = read_balance(features(), colour);
             }
+            if (not balance_reference_ and std::ranges::all_of(balance_, [](auto const& gain) { return gain.has_value(); }))
+            {
+                balance_reference_ = std::array{balance_[0]->value, balance_[1]->value, balance_[2]->value};
+            }
+        }
+
+        // Starts from the gains read at open, without the damping of earlier runs: one scene gives one balance.
+        void balance_once()
+        {
+            if (balance_reference_)
+            {
+                for (Colour colour : COLOURS)
+                {
+                    if (auto written = write_balance(features(), colour, (*balance_reference_)[channel(colour)]); not written)
+                    {
+                        log_.error(std::format("white balance: {}", written.error().message()));
+                    }
+                }
+                refresh_balance();
+            }
+            balance_auto_.damping = {};
+            balance_auto_.settling.start();
+            balance_steps_ = BALANCE_STEPS;
         }
 
         bool white_balance_adjustable() const
@@ -847,7 +921,7 @@ namespace
                 }
                 Reading gain = *cached;
                 char const* name = COLOUR_NAMES[channel(colour)];
-                bool const automatic = auto_white_balance_ and colour != Colour::green;
+                bool const automatic = auto_white_balance_ or balance_steps_ > 0;
                 ImGui::BeginDisabled(not gain.writable or automatic);
                 if (ImGui::SliderScalar(std::format("{}##balance", name).c_str(), ImGuiDataType_Double, &gain.value, &gain.min,
                                         &gain.max, "%.4g"))
@@ -930,7 +1004,10 @@ namespace
                 {
                     ImGui::SameLine();
                     ImGui::BeginDisabled(not exposure_->writable);
-                    ImGui::Checkbox("KickCam auto", &auto_exposure_);
+                    if (ImGui::Checkbox("KickCam auto", &auto_exposure_) and auto_exposure_)
+                    {
+                        exposure_auto_.damping = {};
+                    }
                     ImGui::EndDisabled();
                     char const* tooltip = "KickCam measures the frames and writes ExposureTime, then Gain.\n"
                                           "ExposureAuto is the camera's own algorithm.";
@@ -954,13 +1031,17 @@ namespace
                 ImGui::BeginDisabled(not adjustable);
                 if (ImGui::Button("KickCam balance once"))
                 {
-                    balance_steps_ = BALANCE_STEPS;
+                    balance_once();
                 }
-                ImGui::SetItemTooltip("KickCam measures the reference area and writes the red and blue gains.\n"
+                ImGui::SetItemTooltip("KickCam restores the gains read when the camera opened, then measures the reference area\n"
+                                      "and writes the red and blue gains until they settle: one scene gives one balance.\n"
                                       "BalanceWhiteAuto is the camera's own algorithm.");
                 ImGui::SameLine();
-                ImGui::Checkbox("KickCam continuous", &auto_white_balance_);
-                ImGui::SetItemTooltip("KickCam keeps measuring the frames and writing the red and blue gains.\n"
+                if (ImGui::Checkbox("KickCam continuous", &auto_white_balance_) and auto_white_balance_)
+                {
+                    balance_auto_.damping = {};
+                }
+                ImGui::SetItemTooltip("KickCam keeps measuring the frames and writing the red and blue gains, from the current ones.\n"
                                       "BalanceWhiteAuto is the camera's own algorithm.");
                 ImGui::EndDisabled();
                 if (adjustable)
@@ -979,6 +1060,15 @@ namespace
             }
 
             ImGui::SeparatorText("Display");
+            bool mirror_x = display_.mirror_x();
+            bool mirror_y = display_.mirror_y();
+            bool const mirrored = ImGui::Checkbox("mirror left-right", &mirror_x);
+            ImGui::SameLine();
+            if (ImGui::Checkbox("mirror top-bottom", &mirror_y) or mirrored)
+            {
+                display_.set_mirror(mirror_x, mirror_y);
+            }
+            ImGui::SetItemTooltip("Mirrors the image on this display only, for a camera whose ReverseX or ReverseY does nothing.");
             processing::Layout layout = processing::Layout::mono;
             if (last_frame_)
             {
@@ -999,11 +1089,26 @@ namespace
                 {
                     display_.set_srgb(srgb);
                 }
+                ImGui::Checkbox("auto levels", &auto_tone_);
+                ImGui::SetItemTooltip("KickCam sets the black and white levels from the darkest and brightest samples,\n"
+                                      "and the gamma that brings the mean to mid-grey. Display only: the camera is unchanged.");
+                ImGui::BeginDisabled(auto_tone_);
                 float black_level = display_.black_level();
                 if (ImGui::SliderFloat("black level", &black_level, 0.0f, 0.25f, "%.3f"))
                 {
                     display_.set_black_level(black_level);
                 }
+                float white_level = display_.white_level();
+                if (ImGui::SliderFloat("white level", &white_level, 0.5f, 1.0f, "%.3f"))
+                {
+                    display_.set_white_level(white_level);
+                }
+                float gamma = display_.gamma();
+                if (ImGui::SliderFloat("gamma", &gamma, processing::GAMMA_MIN, processing::GAMMA_MAX, "%.2f"))
+                {
+                    display_.set_gamma(gamma);
+                }
+                ImGui::EndDisabled();
             }
             if (layout == processing::Layout::bayer)
             {
@@ -1266,31 +1371,91 @@ namespace
                 return;
             }
             ImVec2 const room = ImGui::GetContentRegionAvail();
-            float const zoom = std::min(room.x / width, room.y / height);
-            ImGui::Image(static_cast<ImTextureID>(display_.texture()), ImVec2(width * zoom, height * zoom));
+            float const fit = std::min(room.x / width, room.y / height);
+            ImVec2 const size(width * fit, height * fit);
+            float span = 1.0f / zoom_; // share of the image across the view
+            centre_.x = std::clamp(centre_.x, span / 2.0f, 1.0f - span / 2.0f);
+            centre_.y = std::clamp(centre_.y, span / 2.0f, 1.0f - span / 2.0f);
+            ImVec2 const uv0(centre_.x - span / 2.0f, centre_.y - span / 2.0f);
+            ImGui::Image(static_cast<ImTextureID>(display_.texture()), size, uv0, ImVec2(uv0.x + span, uv0.y + span));
+            ImVec2 const origin = ImGui::GetItemRectMin();
+            // Image coordinates, from 0 to 1, under a screen position.
+            auto image_at = [&](ImVec2 screen)
+            {
+                return ImVec2(uv0.x + (screen.x - origin.x) / size.x * span, uv0.y + (screen.y - origin.y) / size.y * span);
+            };
+
+            if (ImGui::IsItemHovered())
+            {
+                ImGuiIO const& io = ImGui::GetIO();
+                if (io.MouseWheel != 0.0f)
+                {
+                    ImVec2 const fixed = image_at(io.MousePos);
+                    zoom_ = std::clamp(zoom_ * std::pow(1.25f, io.MouseWheel), 1.0f, 32.0f);
+                    float const next = 1.0f / zoom_;
+                    centre_.x = fixed.x - (io.MousePos.x - origin.x) / size.x * next + next / 2.0f;
+                    centre_.y = fixed.y - (io.MousePos.y - origin.y) / size.y * next + next / 2.0f;
+                }
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Right))
+                {
+                    centre_.x -= io.MouseDelta.x / size.x * span;
+                    centre_.y -= io.MouseDelta.y / size.y * span;
+                }
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Right))
+                {
+                    zoom_ = 1.0f;
+                    centre_ = ImVec2(0.5f, 0.5f);
+                }
+            }
+            ImDrawList* drawing = ImGui::GetWindowDrawList();
+            if (zoom_ > 1.0f)
+            {
+                std::string const label = std::format("x{:.1f}", zoom_);
+                drawing->AddText(ImVec2(origin.x + 8.0f, origin.y + 8.0f), IM_COL32(255, 255, 255, 220), label.c_str());
+            }
             if (not white_balance_adjustable())
             {
                 return;
             }
 
-            ImVec2 const origin = ImGui::GetItemRectMin();
             uint32_t const image_width = display_.width();
             uint32_t const image_height = display_.height();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) and image_width >= REFERENCE_SIZE and image_height >= REFERENCE_SIZE)
             {
-                ImVec2 const mouse = ImGui::GetMousePos();
-                int64_t const x = static_cast<int64_t>((mouse.x - origin.x) / zoom) - REFERENCE_SIZE / 2;
-                int64_t const y = static_cast<int64_t>((mouse.y - origin.y) / zoom) - REFERENCE_SIZE / 2;
+                ImVec2 at = image_at(ImGui::GetMousePos());
+                if (display_.mirror_x())
+                {
+                    at.x = 1.0f - at.x;
+                }
+                if (display_.mirror_y())
+                {
+                    at.y = 1.0f - at.y;
+                }
+                int64_t const x = static_cast<int64_t>(at.x * width) - REFERENCE_SIZE / 2;
+                int64_t const y = static_cast<int64_t>(at.y * height) - REFERENCE_SIZE / 2;
                 reference_ = processing::Region{static_cast<uint32_t>(std::clamp<int64_t>(x, 0, image_width - REFERENCE_SIZE)),
                                                 static_cast<uint32_t>(std::clamp<int64_t>(y, 0, image_height - REFERENCE_SIZE)),
                                                 REFERENCE_SIZE, REFERENCE_SIZE};
             }
             processing::Region const patch = reference(image_width, image_height);
-            ImGui::GetWindowDrawList()->AddRect(ImVec2(origin.x + static_cast<float>(patch.x) * zoom,
-                                                       origin.y + static_cast<float>(patch.y) * zoom),
-                                                ImVec2(origin.x + static_cast<float>(patch.x + patch.width) * zoom,
-                                                       origin.y + static_cast<float>(patch.y + patch.height) * zoom),
-                                                IM_COL32(255, 255, 255, 200));
+            uint32_t left = patch.x;
+            uint32_t top = patch.y;
+            if (display_.mirror_x())
+            {
+                left = image_width - patch.x - patch.width;
+            }
+            if (display_.mirror_y())
+            {
+                top = image_height - patch.y - patch.height;
+            }
+            auto screen_at = [&](uint32_t x, uint32_t y)
+            {
+                return ImVec2(origin.x + (static_cast<float>(x) / width - uv0.x) / span * size.x,
+                              origin.y + (static_cast<float>(y) / height - uv0.y) / span * size.y);
+            };
+            drawing->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
+            drawing->AddRect(screen_at(left, top), screen_at(left + patch.width, top + patch.height), IM_COL32(255, 255, 255, 200));
+            drawing->PopClipRect();
         }
 
         Launch launch_;
@@ -1311,6 +1476,11 @@ namespace
         bool auto_white_balance_{false};
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
+        std::optional<std::array<double, 3>> balance_reference_; // red, green and blue gains at the first read
+        bool auto_tone_{false};
+        processing::AutoTone tone_auto_;
+        float zoom_{1.0f};
+        ImVec2 centre_{0.5f, 0.5f}; // of the view, in image coordinates from 0 to 1
         std::optional<processing::Region> reference_;
         std::array<result<Reading>, 3> balance_; // red, green, blue
         int wanted_packet_size_;
@@ -1328,6 +1498,7 @@ namespace
         double fps_{0.0};
         bool show_statistics_{true};
 
+        viewer::Settings settings_;
         double metres_per_unit_{0.0}; // 0 when the camera does not give the depth scale
         double metres_offset_{0.0};
     };

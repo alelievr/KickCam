@@ -42,8 +42,8 @@ writable span as the third argument. For RGB and Y'CbCr conversion, use
 The selector can pass through mono, Bayer, depth, RGB8, BGR8 and YUV 4:2:2.
 Input and output must match in layout, sample depth, Bayer pattern and range.
 For example, `YUV422_8` and `YCbCr422_8` share a layout and range.
-Both mirror flags must be false. Except for YUV, black, white, gains, matrix
-and curve must have their defaults. YUV passes through at even width only.
+Both mirror flags must be false. Except for YUV, black, white, gains, matrix,
+gamma and curve must have their defaults. YUV passes through at even width only.
 `Settings::detail` does not affect passthrough.
 
 With caller output, allow `line_bytes(format, width) * height` bytes. The
@@ -125,6 +125,10 @@ with no conversion in flight.
 By default, `Settings` produces RGB8 with a linear curve, Malvar-He-Cutler
 interpolation and no mirroring. Black and white are fractions of full scale
 (0 and 1 by default). Gains are in red, green, blue order and default to one.
+`gamma` raises the linear values to `1 / gamma` before the output curve: above
+1 it lifts the mid-tones, below 1 it darkens them. It is rounded to steps of
+`GAMMA_STEP` (0.05) within `GAMMA_MIN` and `GAMMA_MAX` (0.5 and 2); a value
+outside returns `Errc::out_of_range`.
 
 Both backends accept the four Bayer patterns in 8-, 10-, 12- and 16-bit
 words, PFNC 10p and 12p, and legacy 12Packed. The 3 x 3 row-major colour
@@ -241,8 +245,17 @@ filter (GBTF on the robot chart, a prototype with eps from the noise model),
 | guided, 3 x 3 | 4.40 | 1.33 | 22.3 |
 | guided, 5 x 5 | 3.65 | 1.03 | 22.5 |
 
+Malvar-He-Cutler, GBTF and MLRI assume samples straight from the sensor.
+Some cameras output a Bayer mosaic rebuilt from their own processed colour
+image: their colour matrix then mixes channels between pixels, and those
+three interpolations turn it into a grid of isolated dots that bilinear hides.
+The GE134GC does so with the matrix of its `ColorTemperatureIndex` presets:
+`Custom` leaves the channels apart, which cuts the dots about twenty-fold, and
+with `Gamma`, `Contrast` and `Saturation` at 100 its samples stay linear.
+Correct colour with KickCam's white balance and `Settings::matrix` instead.
+
 Both backends give the same codes for every interpolation and filter they
-run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix or curve between frames rebuilds no buffer and
+run, Vulkan's bilinear matching the CPU's Malvar-He-Cutler. Changing gains, matrix, gamma or curve between frames rebuilds no buffer and
 pipeline.
 
 | Output | Layout |
@@ -380,6 +393,17 @@ default); the camera helpers below call it on a write.
 | `step.max_factor` | 4 | 1.25 |
 | `step.tolerance` | 0.05 | 0.02 |
 
+The rates assume a level proportional to exposure and gain, and a colour
+balance that follows the square of the colour gains, as on the GE134GC. A
+camera that applies a gamma makes the response steeper: a full step
+overshoots and the value swings around the target. `processing::Damping`
+halves a control's rate each time its correction changes direction, down to
+1/16, and doubles it back while the direction holds. `AutoExposure::damping`
+and the three `AutoWhiteBalance::damping` entries hold that state; the camera
+helpers apply them. For a measurement you take in linear terms, set the
+camera's gamma to 1 if it has one: the steps then match the model and settle
+fastest.
+
 **Exposure.** Pass the measured level and current, minimum and maximum
 `Exposure{time, gain}` values to `next(level, current, min, max)`. The
 default target is 0.18 on a linear scale. To brighten, it increases time
@@ -396,9 +420,18 @@ increment at or below it. A `Gain` whose unit is `dB` steps as a linear
 factor. Within tolerance the helper skips all reads.
 Otherwise it reads the limits, holds read-only features fixed and snaps
 writes to the feature increments. A rise from zero that snaps back to zero
-takes one increment. Only a write starts the settling. If `Gain` is missing, the helper adjusts time alone. A missing
-`ExposureTime` returns `Errc::not_available` on lookup.
-A successful result is true if a value was written.
+takes one increment. Each write is read back. A camera can keep its value
+for a write within the bounds it declares, as the GE134GC does for `Gain`
+below 2.5: that control then counts as at its limit, and the other moves in
+the same call. Only a change starts the settling. If `Gain` is missing, the
+helper adjusts time alone. A missing `ExposureTime` returns
+`Errc::not_available` on lookup. A successful result is true if a value
+changed.
+
+A camera can also accept a value it does not apply. In its `High`
+`AcquisitionFrameRate` mode, the GE134GC exposes at most about 90 ms although
+it reads back up to 300 ms; `Low` and `Mid` apply the full range. Pass the
+limit as the time ceiling when you know it.
 
 **White balance.** `grey_world(stats, gains, balance.zones)` returns three
 correction factors. For a frame the camera already balanced, pass gains of
@@ -412,6 +445,22 @@ still to be applied to the raw frame, all above zero (`Errc::out_of_range`
 otherwise), update each with
 `processing::step(gain, factor, min, max, balance.step)` and call
 `balance.settling.start()` if one changed.
+
+Both controllers keep their damping between calls, and the camera's
+response is rarely linear, so where they end depends on where they started.
+For a repeatable one-shot balance, write the same starting gains, clear
+`balance.damping`, start the settling, then step until a call returns false.
+Clear the damping, too, when a controller resumes after a pause.
+
+**Display levels.** `AutoTone::next(stats, tone)` returns black and white
+points and a gamma for `Settings`, measured with
+`accumulate(frame, 0.0f, 1.0f, ...)` on the frame before any of them apply.
+Black and white leave `clip` (0.2%) of the samples beyond each end, black at
+most `black_max` (0.1) and white at least `white_min` (0.5), so a dark frame
+is not stretched into noise. The gamma brings the mean between them to `mid`
+(0.18 linear, mid-grey once encoded with `Curve::srgb`). Each call moves the
+`smoothing` share (a quarter) of the way from the current tone, which keeps
+the image from flickering. The camera is unchanged, so no settling applies.
 
 ## Calibrate colour with a ColorChecker
 
