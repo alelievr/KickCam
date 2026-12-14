@@ -143,6 +143,8 @@ TEST_F(Control, step_feature_fails_as_the_feature)
 TEST_F(Control, balance_ratios_go_through_the_selector)
 {
     ASSERT_TRUE(parse(RATIOS));
+    Enumeration& selector = *map->get<Enumeration>("BalanceRatioSelector");
+    ASSERT_TRUE(selector.set("Green"));
     for (Colour colour : COLOURS)
     {
         ASSERT_TRUE(write_balance(*map, colour, 1.0 + 0.5 * static_cast<double>(channel(colour))));
@@ -156,8 +158,46 @@ TEST_F(Control, balance_ratios_go_through_the_selector)
         EXPECT_DOUBLE_EQ(gain->max, 4.0);
         EXPECT_TRUE(gain->writable);
     }
-    EXPECT_EQ(map->get<Enumeration>("BalanceRatioSelector")->get(), "Blue");
+    EXPECT_EQ(selector.get(), "Green");
     EXPECT_EQ(port.load(0x18, 4), (std::vector<uint8_t>{0x00, 0x00, 0x00, 0x40}));
+}
+
+// Green's ratio lies past the end of the port: reading or stepping it fails.
+TEST_F(Control, balance_keeps_the_selector_when_a_ratio_fails)
+{
+    std::string ratios{RATIOS};
+    ratios.replace(ratios.find("<Value>1</Value>"), 16, "<Value>60</Value>");
+    ASSERT_TRUE(parse(ratios));
+    Enumeration& selector = *map->get<Enumeration>("BalanceRatioSelector");
+    ASSERT_TRUE(write_balance(*map, Colour::red, 1.0));
+    ASSERT_TRUE(selector.set("Blue"));
+
+    EXPECT_EQ(error_of(read_balance(*map, Colour::green)), Errc::invalid_address);
+    EXPECT_EQ(selector.get(), "Blue");
+
+    processing::AutoWhiteBalance balance;
+    balance.settling.frames = 1;
+    EXPECT_EQ(error_of(step_white_balance(*map, balance, {2.0f, 2.0f, 1.0f})), Errc::invalid_address);
+    EXPECT_EQ(selector.get(), "Blue");
+    EXPECT_GT(read_balance(*map, Colour::red)->value, 1.0);
+    EXPECT_FALSE(balance.settling.measure_frame()) << "the red change settles";
+}
+
+// A camera that keeps 1 for any ratio written below it.
+TEST_F(Control, white_balance_settles_only_on_a_ratio_that_moved)
+{
+    std::string ratios{RATIOS};
+    ratios.replace(ratios.find("<pValue>RatioReg</pValue>"), 25, "<pValue>RatioFloor</pValue>");
+    ASSERT_TRUE(parse(ratios + R"(<Converter Name="RatioFloor"><FormulaTo>FROM &lt; 1 ? 1 : FROM</FormulaTo><FormulaFrom>TO</FormulaFrom><pValue>RatioReg</pValue></Converter>)"));
+    for (Colour colour : COLOURS)
+    {
+        ASSERT_TRUE(write_balance(*map, colour, 1.0));
+    }
+    processing::AutoWhiteBalance balance;
+    balance.settling.frames = 1;
+    EXPECT_EQ(step_white_balance(*map, balance, {0.5f, 1.0f, 1.0f}), false);
+    EXPECT_TRUE(balance.settling.measure_frame());
+    EXPECT_DOUBLE_EQ(read_balance(*map, Colour::red)->value, 1.0);
 }
 
 TEST_F(Control, balance_falls_back_to_vendor_gains)

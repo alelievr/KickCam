@@ -20,7 +20,7 @@ namespace kickcam::uvc::v4l2
 {
     namespace
     {
-        constexpr std::size_t SLOTS = 32;
+        constexpr std::size_t SLOTS = MAX_QUEUED_BUFFERS;
         constexpr uint32_t MAPPED_BUFFERS = 4;
 
         // How far the arm64 system counter runs ahead of CLOCK_MONOTONIC.

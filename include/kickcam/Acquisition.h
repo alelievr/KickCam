@@ -43,7 +43,8 @@ namespace kickcam
             failed,
         };
 
-        // AnyCamera::open(spec, options.camera) errors pass through. Zero buffers returns Errc::out_of_range.
+        // AnyCamera::open(spec, options.camera) errors pass through. Zero buffers or more than MAX_QUEUED_BUFFERS returns
+        // Errc::out_of_range.
         static result<Acquisition> open(std::string_view spec, std::vector<Setting> settings, AcquisitionOptions const& options = {});
 
         // From an opening such as AnyCamera::open(VirtualDevice&); options.camera is unused.

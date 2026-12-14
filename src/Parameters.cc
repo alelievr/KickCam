@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <unordered_set>
 
 namespace kickcam
@@ -24,8 +25,20 @@ namespace kickcam
                     return false;
                 }
             }
-            auto access = node.access();
-            return access and *access == genapi::Access::RW;
+            return true;
+        }
+
+        // A feature whose bounds, entries or access depend on another can succeed once that one is written. Any other
+        // failure, such as a timeout after a command took effect, is final: a retry could repeat the operation.
+        bool may_depend(Error const& error)
+        {
+            return error == Errc::out_of_range or error == Errc::invalid_value or error == Errc::not_writable
+                   or error == Errc::not_available or error == Errc::locked;
+        }
+
+        Error named(genapi::Node const& node, Error const& error)
+        {
+            return Error{error.code, std::format("{}: {}", node.name(), error.message())};
         }
     }
 
@@ -39,13 +52,13 @@ namespace kickcam
         return Setting{std::string{text.substr(0, equal)}, std::string{text.substr(equal + 1)}};
     }
 
-    std::vector<Setting> read_parameters(genapi::NodeMap& features)
+    ParameterSnapshot read_parameters(genapi::NodeMap& features)
     {
-        std::vector<Setting> settings;
+        ParameterSnapshot parameters;
         auto const* root = features.get<genapi::Category>("Root");
         if (root == nullptr)
         {
-            return settings;
+            return parameters;
         }
         struct Level
         {
@@ -77,13 +90,27 @@ namespace kickcam
             {
                 continue;
             }
-            auto text = genapi::to_text(*node);
-            if (text and not text->contains('\n'))
+            auto access = node->access();
+            if (not access)
             {
-                settings.push_back({node->name(), std::move(*text)});
+                parameters.errors.push_back(named(*node, access.error()));
+                continue;
+            }
+            if (*access != genapi::Access::RW)
+            {
+                continue;
+            }
+            auto text = genapi::to_text(*node);
+            if (not text)
+            {
+                parameters.errors.push_back(named(*node, text.error()));
+            }
+            else if (not text->contains('\n'))
+            {
+                parameters.settings.push_back({node->name(), std::move(*text)});
             }
         }
-        return settings;
+        return parameters;
     }
 
     std::vector<Error> write_parameters(genapi::NodeMap& features, std::span<Setting const> settings)
@@ -93,22 +120,34 @@ namespace kickcam
         {
             pending.push_back(&setting);
         }
+        std::vector<Error> final;
         std::vector<Error> errors;
         while (true)
         {
             errors.clear();
             std::vector<Setting const*> failed;
+            bool wrote = false;
             for (Setting const* setting : pending)
             {
-                if (auto written = genapi::set_from_text(features, setting->feature, setting->value); not written)
+                auto written = genapi::set_from_text(features, setting->feature, setting->value);
+                if (written)
+                {
+                    wrote = true;
+                }
+                else if (may_depend(written.error()))
                 {
                     failed.push_back(setting);
                     errors.push_back(std::move(written.error()));
                 }
+                else
+                {
+                    final.push_back(std::move(written.error()));
+                }
             }
-            if (failed.empty() or failed.size() == pending.size())
+            if (failed.empty() or not wrote)
             {
-                return errors;
+                final.insert(final.end(), std::make_move_iterator(errors.begin()), std::make_move_iterator(errors.end()));
+                return final;
             }
             pending = std::move(failed);
         }

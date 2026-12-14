@@ -1,5 +1,8 @@
+#include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
+#include <string>
 #include <utility>
 
 #include "kickcam/Error.h"
@@ -38,6 +41,77 @@ namespace kickcam::genapi
         {
             return make_unexpected(Errc::invalid_value, std::format("{}: {} is not {}", feature.name(), text, kind));
         }
+
+        bool decimal(std::string_view digits)
+        {
+            return std::ranges::all_of(digits, [](char c) { return c >= '0' and c <= '9'; });
+        }
+
+        // The integer a decimal text such as 12.0 or 1.5e3 denotes exactly, without rounding through a double:
+        // out_of_range for a fraction or an overflow, invalid_value for other syntax.
+        result<int64_t> exact_integer(std::string_view text)
+        {
+            std::string digits;
+            if (text.starts_with('-'))
+            {
+                digits = "-";
+            }
+            if (text.starts_with('-') or text.starts_with('+'))
+            {
+                text.remove_prefix(1);
+            }
+            std::size_t const e = text.find_first_of("eE");
+            int64_t exponent = 0;
+            if (e != std::string_view::npos)
+            {
+                std::string_view power = text.substr(e + 1);
+                if (power.starts_with('+'))
+                {
+                    power.remove_prefix(1);
+                }
+                auto const parsed = std::from_chars(power.data(), power.data() + power.size(), exponent);
+                if (power.empty() or parsed.ptr != power.data() + power.size() or parsed.ec != std::errc{})
+                {
+                    return make_unexpected(Errc::invalid_value);
+                }
+            }
+            std::string_view const mantissa = text.substr(0, e);
+            std::size_t const point = mantissa.find('.');
+            std::string_view const whole = mantissa.substr(0, point);
+            std::string_view fraction;
+            if (point != std::string_view::npos)
+            {
+                fraction = mantissa.substr(point + 1);
+            }
+            if ((whole.empty() and fraction.empty()) or not decimal(whole) or not decimal(fraction))
+            {
+                return make_unexpected(Errc::invalid_value);
+            }
+            std::string significant{whole};
+            significant += fraction;
+            significant.erase(0, std::min(significant.find_first_not_of('0'), significant.size()));
+            if (significant.empty())
+            {
+                return 0;
+            }
+            // Keeps the subtraction below from overflowing: a text this long cannot exist.
+            if (exponent < -(int64_t{1} << 40) or exponent > (int64_t{1} << 40))
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            exponent -= static_cast<int64_t>(fraction.size());
+            while (exponent < 0 and significant.back() == '0')
+            {
+                significant.pop_back();
+                ++exponent;
+            }
+            if (exponent < 0 or static_cast<int64_t>(significant.size()) + exponent > 19)
+            {
+                return make_unexpected(Errc::out_of_range);
+            }
+            significant.append(static_cast<std::size_t>(exponent), '0');
+            return to_int(digits + significant);
+        }
     }
 
     result<void> set_number(Node& feature, double value)
@@ -65,14 +139,17 @@ namespace kickcam::genapi
         if (auto* integer = dynamic_cast<Integer*>(&feature))
         {
             auto value = to_int(text);
-            auto real = to_double(text);
+            if (not value and value.error() == Errc::invalid_value and to_double(text))
+            {
+                value = exact_integer(text);
+            }
             if (value)
             {
                 done = integer->set(*value);
             }
-            else if (real)
+            else if (value.error() == Errc::out_of_range)
             {
-                done = set_number(feature, *real);
+                done = make_unexpected(Errc::out_of_range, std::format("{} {} is not an int64 integer", feature.name(), text));
             }
             else
             {

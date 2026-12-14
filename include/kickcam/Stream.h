@@ -18,6 +18,9 @@ namespace kickcam
         copy,      // each frame is copied into the caller's buffer from a driver mapping or received packets
     };
 
+    // The most buffers a stream of any backend holds queued at once.
+    constexpr std::size_t MAX_QUEUED_BUFFERS = 32;
+
     // Counters are cumulative since the stream opened. A field the backend does not have stays 0.
     struct StreamStatus
     {
@@ -39,8 +42,8 @@ namespace kickcam
     public:
         virtual ~Stream() = default;
 
-        // Keep the buffer alive until wait() returns it or the stream releases it. Zero-copy V4L2 drivers may need it
-        // aligned: a FrameBuffer is. A V4L2 stream whose driver refuses the first buffer switches to copy.
+        // Keep the buffer alive until wait() returns it or the stream releases it. Queuing more than MAX_QUEUED_BUFFERS
+        // at once asserts. Zero-copy V4L2 drivers may need it aligned: a FrameBuffer is. A V4L2 stream whose driver refuses the first buffer switches to copy.
         virtual void queue(std::span<uint8_t> buffer) = 0;
 
         // Returns frames in device order or Errc::timeout if none arrived by the deadline. After the deadline,

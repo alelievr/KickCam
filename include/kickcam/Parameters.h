@@ -22,16 +22,24 @@ namespace kickcam
     // FEATURE=VALUE. Errc::invalid_value without a feature name before the '='.
     result<Setting> setting_of(std::string_view text);
 
+    struct ParameterSnapshot
+    {
+        std::vector<Setting> settings;
+        std::vector<Error> errors; // features missing from settings because their access or value failed to read
+    };
+
     // The camera's image and acquisition parameters: every feature under Root that is readable and writable now, in
     // category order, as genapi::to_text writes it. Leaves out commands, registers, strings holding a line break, and
     // the device and link features, named Device*, Gev*, TL* or UserSet*: loaded into another camera of the model, the
     // parameters keep its identity, address and startup set. A selected feature is read for the selector's current
-    // entry only. Locked features are not writable: read a stopped camera.
-    std::vector<Setting> read_parameters(genapi::NodeMap& features);
+    // entry only. Locked features are not writable: read a stopped camera. Each error names its feature: settings is
+    // then a partial snapshot.
+    ParameterSnapshot read_parameters(genapi::NodeMap& features);
 
     // Writes the settings with genapi::set_from_text in passes, since a feature's bounds can depend on another's value:
-    // a setting that fails waits for the next pass, as long as a pass writes one. Returns the errors of the settings
-    // never written, each naming its feature, empty when all were.
+    // a setting that fails with out_of_range, invalid_value, not_writable, not_available or locked waits for the next
+    // pass, as long as a pass writes one. Other failures, such as a timeout or busy, are not retried. Returns the errors
+    // of the settings never written, each naming its feature, empty when all were.
     std::vector<Error> write_parameters(genapi::NodeMap& features, std::span<Setting const> settings);
 
     // One FEATURE=VALUE line each.

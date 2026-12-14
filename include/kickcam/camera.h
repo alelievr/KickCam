@@ -186,7 +186,7 @@ namespace kickcam
 
         // Begins a start that step() runs. Size buffers from PayloadSize after setting the format; the spans are copied,
         // the memory must outlive the stream. GigE negotiates packet size before locking TLParamsLocked. Starting a
-        // camera that is not stopped asserts.
+        // camera that is not stopped asserts. More than MAX_QUEUED_BUFFERS buffers fail the start with Errc::out_of_range.
         virtual void start(std::span<std::span<uint8_t> const> buffers) = 0;
 
         // Begins a stop that step() runs: AcquisitionStop, stream close, then TLParamsLocked cleared. Cancels a start

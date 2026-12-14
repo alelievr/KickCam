@@ -128,6 +128,9 @@ Several paths group transactions in one call:
   buffers; a GigE Vision or USB3 Vision source first returns `Errc::again`
   once per XML chunk. A bridge step can service several client commands. A serving
   step can advance several sources.
+- `read_parameters()` and `write_parameters()` access every feature in one
+  call: run them on a setup path, or write settings through `Acquisition` or
+  `Requests` one step at a time.
 - Destroying an `AnyCamera` runs the remaining stop steps synchronously.
   Stop explicitly to schedule these steps yourself.
 

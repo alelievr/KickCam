@@ -277,5 +277,16 @@ TEST(Acquisition, RefusesNoBuffersAndPassesOpenErrorsThrough)
 {
     Sensor sensor;
     EXPECT_EQ(error_of(Acquisition::open(AnyCamera::open(sensor.device), {}, {.buffers = 0})), Errc::out_of_range);
+    EXPECT_EQ(error_of(Acquisition::open(AnyCamera::open(sensor.device), {}, {.buffers = MAX_QUEUED_BUFFERS + 1})),
+              Errc::out_of_range);
     EXPECT_EQ(error_of(Acquisition::open("ftp:camera", {})), Errc::invalid_parameter);
+}
+
+TEST(Acquisition, StartsWithAsManyBuffersAsAStreamHolds)
+{
+    Sensor sensor;
+    auto opened = Acquisition::open(AnyCamera::open(sensor.device), {}, {.buffers = MAX_QUEUED_BUFFERS});
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(step_until(*opened, State::streaming));
+    EXPECT_EQ(opened->buffers().size(), MAX_QUEUED_BUFFERS);
 }

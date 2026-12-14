@@ -297,6 +297,12 @@ namespace kickcam
                     }
                     case Phase::opening:
                     {
+                        if (buffers_.size() > MAX_QUEUED_BUFFERS)
+                        {
+                            done = make_unexpected(Errc::out_of_range, std::format("{} buffers, at most {}", buffers_.size(),
+                                                                                   MAX_QUEUED_BUFFERS));
+                            break;
+                        }
                         if constexpr (GIGE)
                         {
                             auto limit = packet_limit(camera_.device(), options_);

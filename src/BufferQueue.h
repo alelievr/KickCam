@@ -8,6 +8,7 @@
 #include <span>
 
 #include "kickcam/Frame.h"
+#include "kickcam/Stream.h"
 
 namespace kickcam
 {
@@ -15,7 +16,7 @@ namespace kickcam
     class BufferQueue
     {
     public:
-        static constexpr std::size_t CAPACITY = 32;
+        static constexpr std::size_t CAPACITY = MAX_QUEUED_BUFFERS;
 
         enum class State : uint8_t
         {

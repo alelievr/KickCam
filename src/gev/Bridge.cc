@@ -25,7 +25,6 @@ namespace kickcam::gev
         constexpr uint64_t SOURCE_ADDRESS = 0x1000'0000;
         constexpr uint64_t SOURCE_END = 0x1001'0000;
         constexpr std::size_t COMMANDS_PER_STEP = 8;
-        constexpr std::size_t MAX_BUFFERS = 32;
 
         class WriteRecorder final : public genapi::Port
         {
@@ -464,10 +463,10 @@ namespace kickcam::gev
     {
         std::size_t const queued = options.queued;
         std::size_t const history = options.server.resend_history;
-        if (queued == 0 or queued > MAX_BUFFERS or history > MAX_BUFFERS or queued + history + 1 > MAX_BUFFERS)
+        if (queued == 0 or queued > MAX_QUEUED_BUFFERS or history > MAX_QUEUED_BUFFERS or queued + history + 1 > MAX_QUEUED_BUFFERS)
         {
             return make_unexpected(Errc::out_of_range, std::format("queued must be at least 1 and queued + resend_history at most {}",
-                                                                   MAX_BUFFERS - 1));
+                                                                   MAX_QUEUED_BUFFERS - 1));
         }
         if (options.server.max_packet_size < gvsp::MIN_PACKET_SIZE)
         {
