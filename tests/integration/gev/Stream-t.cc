@@ -113,6 +113,30 @@ TEST_F(StreamTest, ClosesTheChannel)
     EXPECT_EQ(host_port(), 0);
 }
 
+TEST_F(StreamTest, ASecondCloseLeavesTheNextChannelOpen)
+{
+    auto first = gev::Stream::open(*device);
+    ASSERT_TRUE(first);
+    ASSERT_TRUE((*first)->close());
+    auto next = gev::Stream::open(*device);
+    ASSERT_TRUE(next);
+    uint16_t const port = host_port();
+    EXPECT_TRUE((*first)->close());
+    first->reset();
+    EXPECT_EQ(host_port(), port);
+}
+
+TEST_F(StreamTest, DestructionClosesAfterAFailedClose)
+{
+    auto stream = gev::Stream::open(*device);
+    ASSERT_TRUE(stream);
+    fake.inject({Fault::status, {}, 0x8006});
+    EXPECT_FALSE((*stream)->close());
+    EXPECT_NE(host_port(), 0);
+    stream->reset();
+    EXPECT_EQ(host_port(), 0);
+}
+
 TEST_F(StreamTest, NegotiatesTheLargestPacketSizeThePathCarries)
 {
     fake.set_path_mtu(1500);
@@ -483,6 +507,20 @@ TEST_F(ReceiveTest, CountsMissedBlocksAcrossTheLegacyWrap)
     ASSERT_TRUE(frame);
     EXPECT_EQ(frame->block_id, 2u);
     EXPECT_EQ(stream->status().frames_missed, 3u);
+}
+
+TEST_F(ReceiveTest, CountsAMissedBlockWhenTheLegacyWrapLandsOnOne)
+{
+    std::vector<uint8_t> second(16384);
+    stream->queue(buffer);
+    stream->queue(second);
+    fake.send_frame({.block_id = 65534, .payload = pattern(3000)});
+    fake.send_frame({.block_id = 1, .payload = pattern(3000)}); // 65535 missed
+    ASSERT_TRUE(stream->wait(1s));
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 1u);
+    EXPECT_EQ(stream->status().frames_missed, 1u);
 }
 
 TEST_F(ReceiveTest, ANumberingRestartFarFromTheLastIdCountsNoGap)

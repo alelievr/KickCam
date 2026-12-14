@@ -86,7 +86,7 @@ namespace kickcam::gev
             // Destruction cannot be stepped: it restores the packet size of a negotiation under way, then closes.
             ~StreamChannel() override
             {
-                if (not open_)
+                if (not configured_)
                 {
                     return;
                 }
@@ -110,6 +110,7 @@ namespace kickcam::gev
                 }
                 if (done)
                 {
+                    configured_ = true;
                     done = write32(device_, bootstrap::SCP, socket_.port());
                 }
                 if (not done)
@@ -307,6 +308,7 @@ namespace kickcam::gev
                 if (not device_.has_control())
                 {
                     open_ = false;
+                    configured_ = false;
                     return {};
                 }
                 if (negotiation_)
@@ -314,7 +316,16 @@ namespace kickcam::gev
                     return restore(make_error_code(Errc::again)).transform([](uint16_t) {});
                 }
                 open_ = false;
-                return write32(device_, bootstrap::SCP, 0);
+                if (not configured_)
+                {
+                    return {};
+                }
+                auto done = write32(device_, bootstrap::SCP, 0);
+                if (done)
+                {
+                    configured_ = false;
+                }
+                return done;
             }
 
         private:
@@ -524,11 +535,12 @@ namespace kickcam::gev
                 next_ignored_ = (next_ignored_ + 1) % ignored_.size();
             }
 
-            // Legacy block IDs skip 0 at their wrap. A block 1 restarts the numbering, as after AcquisitionStart. A block
-            // starting behind the newest one counts nothing.
+            // Legacy block IDs skip 0 at their wrap. A block 1 restarts the numbering, as after AcquisitionStart, unless it
+            // follows a legacy id within LATE_WINDOW of the wrap. A block starting behind the newest one counts nothing.
             void count_missed(gvsp::Packet const& packet)
             {
-                if (not last_started_ or packet.block_id == 1)
+                bool const wrapping = last_started_ and not packet.extended and *last_started_ > 0xFFFF - LATE_WINDOW;
+                if (not last_started_ or (packet.block_id == 1 and not wrapping))
                 {
                     last_started_ = packet.block_id;
                     return;
@@ -1140,6 +1152,7 @@ namespace kickcam::gev
             uint16_t resend_id_{0};
             uint16_t packet_size_{0};
             bool open_{false};
+            bool configured_{false}; // SCP may hold this channel's port: a later channel's once closed
             std::optional<Negotiation> negotiation_; // while negotiate_packet_size() returns Errc::again
         };
     }

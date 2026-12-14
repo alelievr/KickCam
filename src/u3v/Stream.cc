@@ -420,12 +420,11 @@ namespace kickcam::u3v
                 frame = *checked;
                 frame.buffer = buffer;
                 frame.host_timestamp = steady_clock::now();
-                // An id at or below the previous one is the numbering restarting, as at block 0 after recovery.
-                if (last_block_id_ and frame.block_id > *last_block_id_)
+                if (frame.block_id >= next_block_id_)
                 {
-                    frames_missed_ += frame.block_id - *last_block_id_ - 1;
+                    frames_missed_ += frame.block_id - next_block_id_;
                 }
-                last_block_id_ = frame.block_id;
+                next_block_id_ = frame.block_id + 1;
                 return true;
             }
 
@@ -470,6 +469,10 @@ namespace kickcam::u3v
                 if (done)
                 {
                     done = device_.put(channel_.sirm + bootstrap::SI_CONTROL, 1);
+                }
+                if (done)
+                {
+                    next_block_id_ = 0;
                 }
                 if (not done)
                 {
@@ -537,7 +540,7 @@ namespace kickcam::u3v
             bool stalled_{false};
             bool lost_{false};
             bool closed_{false};
-            std::optional<uint64_t> last_block_id_;
+            uint64_t next_block_id_{0}; // every stream enable numbers blocks from 0 [R-77st]
             uint64_t frames_missed_{0};
         };
     }

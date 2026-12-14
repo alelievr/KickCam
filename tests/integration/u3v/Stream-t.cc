@@ -308,6 +308,34 @@ TEST_F(U3vStream, DroppedBlocksLeaveAGap)
     EXPECT_TRUE(holds(*frame, 2));
 }
 
+TEST_F(U3vStream, BlocksMissedBeforeTheFirstCount)
+{
+    fake->dropped = {0, 1};
+    queue(1);
+    ASSERT_TRUE(start());
+    auto frame = stream->wait(1s);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->block_id, 2u);
+    EXPECT_EQ(stream->status().frames_missed, 2u);
+}
+
+// Block 1 fails and the first two blocks of the new enable, sequences 2 and 3, never come.
+TEST_F(U3vStream, BlocksMissedAfterARecoveryCountFromZero)
+{
+    fake->bad_leader = {1};
+    fake->dropped = {2, 3};
+    queue(5);
+    ASSERT_TRUE(start());
+    auto frame = stream->wait(1s);
+    while (frame and (frame->status == FrameStatus::aborted or fake->enables < 2))
+    {
+        frame = stream->wait(1s);
+    }
+    ASSERT_TRUE(frame) << frame.error().message();
+    EXPECT_EQ(frame->block_id, 2u);
+    EXPECT_EQ(stream->status().frames_missed, 2u);
+}
+
 TEST_F(U3vStream, TheStatusCountsTheFramesReturned)
 {
     fake->short_payload = {1};

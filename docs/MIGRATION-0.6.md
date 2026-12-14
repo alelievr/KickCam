@@ -53,6 +53,14 @@ robot too.
 give the same codes. `AutoTone::next` derives black, white and gamma from frame statistics, within limits. Why: a
 display that adapts to dark and bright scenes without touching the camera.
 
+### Stricter frame and region checks (*behaviour*)
+
+`image_format()` returns `Errc::out_of_range` for a `frame.size` above `frame.buffer.size()`, `crop()` for an empty
+region or one starting at or past the image's right or bottom edge, and `image_bytes()` for a size that overflows
+`size_t`. `Selector::wait()` drops the Vulkan context after any error but a timeout, not only `device_lost`: the next
+submit opens it again. Why: these cases read past the buffer, sampled a pixel outside the request, or left a failed
+context holding pinned buffers.
+
 ### `Settings::black_offsets` (*addition*)
 
 Raise black for red, green and blue samples apart; the range stays `white - black`. Both backends give the same codes.
@@ -92,6 +100,11 @@ application that shows the latest frame wrote the drain and the gap count itself
 `AnyCamera::start()` with more buffers fails at its step with `Errc::out_of_range`, and `Acquisition::open()` refuses
 `AcquisitionOptions::buffers` above it. Why: the fixed-slot USB and V4L2 streams asserted, or overran their slots in a
 release build, on the 33rd buffer.
+
+### `gev::Stream::close()` once it succeeded does nothing (*behaviour*)
+
+`close()` wrote SCP 0 on each call; it now writes it until a write succeeds, and destruction retries a failed one. Why:
+closing an old stream again cleared the port of a stream opened since on the same device.
 
 ### `gev::Bridge::Counters::source_gaps` -> `source_dropped` and `source_missed`
 
