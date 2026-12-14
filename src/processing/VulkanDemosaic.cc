@@ -177,6 +177,20 @@ namespace kickcam::processing
 
         constexpr auto HOST_ALLOCATION = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
 
+        // Bytes of an output line, of the Y plane for 4:2:0.
+        std::size_t row_bytes(Output output, uint32_t width)
+        {
+            if (output == Output::ycbcr422)
+            {
+                return 2 * std::size_t{width};
+            }
+            if (output == Output::ycbcr420)
+            {
+                return width;
+            }
+            return 3 * std::size_t{width};
+        }
+
         // Must match the shader's push constant layout.
         struct Constants
         {
@@ -199,6 +213,7 @@ namespace kickcam::processing
             uint32_t target_layout;
             uint32_t encode;
             uint32_t decode;
+            uint32_t target_pitch;
         };
         static_assert(sizeof(Constants) <= 128, "Vulkan guarantees 128 bytes of push constants");
         static_assert(static_cast<int>(Layout::uyvy) == 5 and static_cast<int>(Output::ycbcr420) == 3, "the shader's numbering");
@@ -1142,6 +1157,7 @@ namespace kickcam::processing
             completion.upload = since(start);
         }
         Buffer const* target = &c.target;
+        k.target_pitch = static_cast<uint32_t>(row_bytes(admitted->target.output, width) / 2);
         c.out = out.first(admitted->bytes);
         if (pinned_target)
         {

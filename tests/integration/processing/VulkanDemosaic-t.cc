@@ -408,6 +408,40 @@ TEST(VulkanDemosaic, pinned_buffers_are_used_in_place)
     }
 }
 
+TEST(VulkanDemosaic, pinned_ycbcr_422_is_written_in_place_at_any_even_address)
+{
+    std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
+    if (demosaics.empty())
+    {
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    Settings settings;
+    settings.pixel_format = pfnc::YCbCr601_422_8;
+    std::vector<uint8_t> payload = pattern(WIDTH * HEIGHT * 2);
+    Frame const frame = frame_of(payload, pfnc::BayerGR12, WIDTH, HEIGHT);
+    std::vector<uint8_t> const expected = on_cpu(frame, settings);
+    for (VulkanDemosaic& demosaic : demosaics)
+    {
+        std::vector<uint8_t> outputs(expected.size() + 8);
+        if (auto pinned = demosaic.pin(outputs); not pinned)
+        {
+            EXPECT_EQ(pinned.error(), Errc::not_implemented) << demosaic.device();
+            continue;
+        }
+        // Pairs of pixels on 32-bit words, then halfway.
+        for (std::size_t offset : {std::size_t{4}, std::size_t{6}})
+        {
+            std::span<uint8_t> const out = std::span{outputs}.subspan(offset, expected.size());
+            ASSERT_TRUE(demosaic.submit(frame, settings, out));
+            auto const completion = demosaic.wait(nanoseconds::max());
+            ASSERT_TRUE(completion);
+            EXPECT_TRUE(completion->target_pinned) << demosaic.device();
+            EXPECT_TRUE(std::equal(out.begin(), out.end(), expected.begin(), expected.end())) << demosaic.device() << " at " << offset;
+        }
+        demosaic.unpin(outputs);
+    }
+}
+
 TEST(VulkanDemosaic, zero_timeout_polls)
 {
     std::vector<VulkanDemosaic> demosaics = open_devices(WIDTH, HEIGHT);
