@@ -190,6 +190,29 @@ namespace kickcam
             }
             return selector->set(RATIOS[channel(colour)]).transform([] { return "BalanceRatio"; });
         }
+
+        // Runs function, then sets BalanceRatioSelector back to its entry before, also when function failed.
+        template<typename F>
+        auto keeping_selector(genapi::NodeMap& features, F&& function) -> decltype(function())
+        {
+            auto* selector = features.get<genapi::Enumeration>("BalanceRatioSelector");
+            if (selector == nullptr)
+            {
+                return function();
+            }
+            auto entry = selector->get();
+            if (not entry)
+            {
+                return std::unexpected(entry.error());
+            }
+            auto done = function();
+            auto restored = selector->set(*entry);
+            if (done and not restored)
+            {
+                return std::unexpected(restored.error());
+            }
+            return done;
+        }
     }
 
     result<bool> step_feature(genapi::NodeMap& features, std::string_view name, double correction,
@@ -301,52 +324,76 @@ namespace kickcam
 
     result<Reading> read_balance(genapi::NodeMap& features, Colour colour)
     {
-        return select(features, colour).and_then([&](char const* name)
+        return keeping_selector(features, [&]
         {
-            return visit(features, name, [](auto& node) { return read(node); });
+            return select(features, colour).and_then([&](char const* name)
+            {
+                return visit(features, name, [](auto& node) { return read(node); });
+            });
         });
     }
 
     result<void> write_balance(genapi::NodeMap& features, Colour colour, double value)
     {
-        return select(features, colour).and_then([&](char const* name)
+        return keeping_selector(features, [&]
         {
-            return visit(features, name, [value](auto& node) { return set(node, value); });
+            return select(features, colour).and_then([&](char const* name)
+            {
+                return visit(features, name, [value](auto& node) { return set(node, value); });
+            });
         });
     }
 
     result<bool> step_white_balance(genapi::NodeMap& features, processing::AutoWhiteBalance& automatic,
                                     std::array<float, 3> const& factors)
     {
-        bool stepped = false;
-        result<bool> done{false};
+        std::array<processing::Step, 3> policies{};
+        bool settled = true;
         for (Colour colour : COLOURS)
         {
             double const factor = factors[channel(colour)];
-            processing::Step const policy = automatic.damping[channel(colour)].apply(automatic.step, factor);
-            if (processing::settled(factor, automatic.step))
-            {
-                continue;
-            }
-            done = select(features, colour).and_then([&](char const* name)
-            {
-                return step_feature(features, name, factor, policy);
-            });
-            if (not done)
-            {
-                break;
-            }
-            stepped = stepped or *done;
+            policies[channel(colour)] = automatic.damping[channel(colour)].apply(automatic.step, factor);
+            settled = settled and processing::settled(factor, automatic.step);
         }
+        if (settled)
+        {
+            return false;
+        }
+        bool stepped = false;
+        result<bool> done = keeping_selector(features, [&]() -> result<bool>
+        {
+            for (Colour colour : COLOURS)
+            {
+                double const factor = factors[channel(colour)];
+                if (processing::settled(factor, automatic.step))
+                {
+                    continue;
+                }
+                auto changed = select(features, colour).and_then([&](char const* name)
+                {
+                    return visit(features, name, [&](auto& node)
+                    {
+                        return read(node).and_then([&](Reading const& reading)
+                        {
+                            double const wanted = processing::step(reading.value, factor, reading.min, reading.max,
+                                                                   policies[channel(colour)]);
+                            return change(node, wanted, reading);
+                        });
+                    });
+                });
+                if (not changed)
+                {
+                    return changed;
+                }
+                stepped = stepped or *changed;
+            }
+            return stepped;
+        });
         if (stepped)
         {
             automatic.settling.start();
         }
-        if (not done)
-        {
-            return done;
-        }
-        return stepped;
+        return done;
     }
 
     result<std::size_t> payload_size(genapi::NodeMap& features)

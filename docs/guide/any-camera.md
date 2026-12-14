@@ -192,6 +192,10 @@ It leaves out commands, raw registers, and the device and link features
 (`Device*`, `Gev*`, `TL*` and `UserSet*`), so a file loaded into another
 camera of the model keeps its name, network address and startup set. A
 camera locks some features while it streams: read and write a stopped one.
+The returned `ParameterSnapshot` holds the `settings` and, in `errors`, one
+error naming each feature whose access or value could not be read: with an
+error, the settings are a partial snapshot, so do not save them over a good
+file.
 
 `format_settings()` writes one `FEATURE=VALUE` line per setting, the syntax
 `Acquisition` settings, `kickcam_bridge --set` and the camera example take.
@@ -201,7 +205,11 @@ whose bounds depend on another, such as `OffsetX` on `Width`, is retried
 after the others. It returns the error of each setting it could not write.
 
 ```cpp
-std::ofstream{"left.txt"} << kickcam::format_settings(kickcam::read_parameters(camera.features()));
+kickcam::ParameterSnapshot const parameters = kickcam::read_parameters(camera.features());
+if (parameters.errors.empty())
+{
+    std::ofstream{"left.txt"} << kickcam::format_settings(parameters.settings);
+}
 // later, on a stopped camera:
 auto settings = kickcam::parse_settings(text);
 for (kickcam::Error const& error : kickcam::write_parameters(camera.features(), *settings))

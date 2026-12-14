@@ -255,8 +255,9 @@ namespace kickcam::processing
             return completion;
         }
         pending_ = Pending::none;
-        if (not completion and completion.error() == Errc::device_lost)
+        if (not completion)
         {
+            // The GPU may still read the frame: destruction waits for the device to idle before the caller gets it back.
             gpu_.reset();
         }
         return completion;

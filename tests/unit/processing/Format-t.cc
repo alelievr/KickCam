@@ -129,6 +129,18 @@ TEST(Format, image_format_takes_jpeg_of_any_size)
     EXPECT_EQ(image_format(frame_of(empty, pfnc::JPEG, 1920, 1080)).error(), Errc::out_of_range);
 }
 
+TEST(Format, image_format_refuses_a_size_beyond_the_buffer)
+{
+    std::vector<uint8_t> payload(16);
+    Frame raw = frame_of(payload, pfnc::Mono8, 4, 4);
+    raw.buffer = raw.buffer.first(8);
+    EXPECT_EQ(image_format(raw).error(), Errc::out_of_range);
+    EXPECT_EQ(crop(raw, {0, 2, 4, 2}).error(), Errc::out_of_range);
+    Frame jpeg = frame_of(payload, pfnc::JPEG, 4, 4);
+    jpeg.buffer = jpeg.buffer.first(8);
+    EXPECT_EQ(image_format(jpeg).error(), Errc::out_of_range);
+}
+
 TEST(Format, image_format_refuses_dimensions_larger_than_any_payload)
 {
     // (height - 1) * (line + padding) + line is exactly 2^64 here: it wraps to 0.
@@ -204,6 +216,11 @@ TEST(Format, crop_views_the_region_from_even_coordinates)
 
     EXPECT_EQ(crop(frame, {8, 0, 4, 2}).error(), Errc::out_of_range);
     EXPECT_EQ(crop(frame, {0, 0, 0, 2}).error(), Errc::out_of_range);
+    EXPECT_EQ(crop(frame, {3, 1, 0, 0}).error(), Errc::out_of_range);
+    EXPECT_EQ(crop(frame, {3, 1, 2, 0}).error(), Errc::out_of_range);
+    EXPECT_EQ(crop(frame, {3, 4, 2, 2}).error(), Errc::out_of_range);
+    std::vector<uint8_t> odd = pattern(5 * 4);
+    EXPECT_EQ(crop(frame_of(odd, pfnc::Mono8, 5, 4), {5, 0, 2, 2}).error(), Errc::out_of_range);
     EXPECT_EQ(crop(frame_of(payload, pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 4, 4), {0, 0, 2, 2}).error(), Errc::not_implemented);
     EXPECT_EQ(crop(frame_of(payload, pfnc::JPEG, 4, 4), {0, 0, 2, 2}).error(), Errc::not_implemented);
 }

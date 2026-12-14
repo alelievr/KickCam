@@ -165,7 +165,7 @@ namespace kickcam::processing
         {
             return format;
         }
-        if (frame.width == 0 or frame.height == 0)
+        if (frame.width == 0 or frame.height == 0 or frame.size > frame.buffer.size())
         {
             return make_unexpected(Errc::out_of_range);
         }
@@ -200,6 +200,10 @@ namespace kickcam::processing
         if (format->layout == Layout::jpeg)
         {
             return make_unexpected(Errc::not_implemented);
+        }
+        if (region.width == 0 or region.height == 0 or region.x >= frame.width or region.y >= frame.height)
+        {
+            return make_unexpected(Errc::out_of_range);
         }
         uint32_t const group = alignment(format->depth);
         uint32_t const origin = std::lcm(group, 2u);

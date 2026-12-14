@@ -50,11 +50,38 @@ namespace
             port.store(0, {64, 0, 1, 2});
         }
     };
+
+    class ParameterRead : public NodeMapTest
+    {
+    };
 }
 
 TEST_F(Parameters, ReadsTheImageParametersInCategoryOrder)
 {
-    EXPECT_EQ(read_parameters(*map), (std::vector<Setting>{{"OffsetX", "0"}, {"Width", "64"}, {"Reverse", "true"}, {"Mode", "Fast"}}));
+    ParameterSnapshot const read = read_parameters(*map);
+    EXPECT_EQ(read.settings, (std::vector<Setting>{{"OffsetX", "0"}, {"Width", "64"}, {"Reverse", "true"}, {"Mode", "Fast"}}));
+    EXPECT_TRUE(read.errors.empty());
+}
+
+TEST_F(ParameterRead, ReportsTheFeaturesItCannotRead)
+{
+    // Gain lies past the end of the port and Mode's availability reads past it.
+    ASSERT_TRUE(parse(R"(
+        <Category Name="Root"><pFeature>Width</pFeature><pFeature>Gain</pFeature><pFeature>Mode</pFeature></Category>
+        <Integer Name="Width"><pValue>WidthReg</pValue></Integer>
+        <IntReg Name="WidthReg"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+        <IntReg Name="Gain"><Address>0x1000</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+        <Integer Name="Mode"><pIsAvailable>ModeAvailable</pIsAvailable><pValue>WidthReg</pValue></Integer>
+        <IntReg Name="ModeAvailable"><Address>0x1001</Address><Length>1</Length><AccessMode>RO</AccessMode><pPort>Device</pPort></IntReg>)"));
+    port.store(0, {32});
+
+    ParameterSnapshot const read = read_parameters(*map);
+    EXPECT_EQ(read.settings, (std::vector<Setting>{{"Width", "32"}}));
+    ASSERT_EQ(read.errors.size(), 2u);
+    EXPECT_EQ(read.errors[0], Errc::invalid_address);
+    EXPECT_TRUE(read.errors[0].detail.starts_with("Gain: ")) << read.errors[0].detail;
+    EXPECT_EQ(read.errors[1], Errc::invalid_address);
+    EXPECT_TRUE(read.errors[1].detail.starts_with("Mode: ")) << read.errors[1].detail;
 }
 
 TEST_F(Parameters, WritesInPassesUntilEveryDependencyIsMet)
@@ -62,13 +89,34 @@ TEST_F(Parameters, WritesInPassesUntilEveryDependencyIsMet)
     // In file order, OffsetX 16 is above its maximum until Width drops to 48.
     std::vector<Setting> const saved{{"OffsetX", "16"}, {"Width", "48"}, {"Reverse", "false"}, {"Mode", "Slow"}};
     EXPECT_TRUE(write_parameters(*map, saved).empty());
-    EXPECT_EQ(read_parameters(*map), saved);
+    EXPECT_EQ(read_parameters(*map).settings, saved);
 
     std::vector<Error> const errors = write_parameters(*map, std::vector<Setting>{{"Width", "56"}, {"Mode", "Medium"}, {"Missing", "1"}});
     ASSERT_EQ(errors.size(), 2u);
     EXPECT_TRUE(errors[0].detail.starts_with("Mode=Medium: ")) << errors[0].detail;
     EXPECT_EQ(errors[1], Errc::not_available);
     EXPECT_EQ(*map->get<Integer>("Width")->get(), 56) << "a failure leaves the other settings written";
+}
+
+TEST_F(ParameterRead, AFailedCommandIsNotRepeated)
+{
+    // The command's register lies past the end of the port: its outcome is unknown, unlike a bound OffsetX breaks.
+    ASSERT_TRUE(parse(R"(
+        <Integer Name="Width"><pValue>WidthReg</pValue><Min>8</Min><Max>64</Max></Integer>
+        <IntReg Name="WidthReg"><Address>0</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+        <Integer Name="OffsetX"><pValue>OffsetReg</pValue><Min>0</Min><pMax>OffsetMax</pMax></Integer>
+        <IntReg Name="OffsetReg"><Address>1</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>
+        <IntSwissKnife Name="OffsetMax"><pVariable Name="W">Width</pVariable><Formula>64 - W</Formula></IntSwissKnife>
+        <Command Name="Trigger"><pValue>TriggerReg</pValue><CommandValue>1</CommandValue></Command>
+        <IntReg Name="TriggerReg"><Address>0x1000</Address><Length>1</Length><AccessMode>RW</AccessMode><pPort>Device</pPort></IntReg>)"));
+    port.store(0, {64, 0});
+
+    int const writes = port.writes;
+    std::vector<Error> const errors = write_parameters(*map, std::vector<Setting>{{"Trigger", ""}, {"OffsetX", "16"}, {"Width", "48"}});
+    ASSERT_EQ(errors.size(), 1u);
+    EXPECT_EQ(errors[0], Errc::invalid_address);
+    EXPECT_EQ(port.writes - writes, 3) << "Trigger once, then Width and OffsetX";
+    EXPECT_EQ(port.load(0, 2), (std::vector<uint8_t>{48, 16}));
 }
 
 TEST(ParameterFile, FormatsAndParsesSettingLines)

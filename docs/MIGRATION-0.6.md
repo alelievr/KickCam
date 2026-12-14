@@ -53,6 +53,14 @@ robot too.
 give the same codes. `AutoTone::next` derives black, white and gamma from frame statistics, within limits. Why: a
 display that adapts to dark and bright scenes without touching the camera.
 
+### Stricter frame and region checks (*behaviour*)
+
+`image_format()` returns `Errc::out_of_range` for a `frame.size` above `frame.buffer.size()`, `crop()` for an empty
+region or one starting at or past the image's right or bottom edge, and `image_bytes()` for a size that overflows
+`size_t`. `Selector::wait()` drops the Vulkan context after any error but a timeout, not only `device_lost`: the next
+submit opens it again. Why: these cases read past the buffer, sampled a pixel outside the request, or left a failed
+context holding pinned buffers.
+
 ### `Settings::black_offsets` (*addition*)
 
 Raise black for red, green and blue samples apart; the range stays `white - black`. Both backends give the same codes.
@@ -86,6 +94,18 @@ dropped frames, and a minimum frame count for a stall. `newest(stream, max_frame
 complete frame, requeueing the others. `lost()` tells that a `wait()` returned `Errc::device_lost`. Why: every
 application that shows the latest frame wrote the drain and the gap count itself.
 
+### `VIRTUAL_QUEUE_MAX` -> `MAX_QUEUED_BUFFERS`; more buffers fail the start (*behaviour*)
+
+`MAX_QUEUED_BUFFERS` in `kickcam/Stream.h` (32) replaces `VIRTUAL_QUEUE_MAX` and is the limit of every backend.
+`AnyCamera::start()` with more buffers fails at its step with `Errc::out_of_range`, and `Acquisition::open()` refuses
+`AcquisitionOptions::buffers` above it. Why: the fixed-slot USB and V4L2 streams asserted, or overran their slots in a
+release build, on the 33rd buffer.
+
+### `gev::Stream::close()` once it succeeded does nothing (*behaviour*)
+
+`close()` wrote SCP 0 on each call; it now writes it until a write succeeds, and destruction retries a failed one. Why:
+closing an old stream again cleared the port of a stream opened since on the same device.
+
 ### `gev::Bridge::Counters::source_gaps` -> `source_dropped` and `source_missed`
 
 The source stream's `frames_dropped` and `frames_missed`, summed across the stream reopens of one bridge, replace the
@@ -100,6 +120,12 @@ bridge's own block-id gap count. Why: one count per cause, from the stream that 
 fails with `Errc::out_of_range`; nothing rounds. The new `genapi::set_number()` writes either type from a `double`. Why:
 `Gain` is an Integer on some cameras and a Float on others.
 
+### Integer text is exact (*behaviour*)
+
+`set_from_text()` on an Integer reads a decimal such as `12.0` or `1.5e3` digit by digit instead of through a `double`.
+`9007199254740993.0` sets 9007199254740993, and a text with a fraction lost to rounding or outside the int64 range fails
+with `Errc::out_of_range`. Why: the `double` rounded large values and brought `-9223372036854775809` back in range.
+
 ## Camera control
 
 ### Damped auto exposure and white balance (*behaviour*)
@@ -111,6 +137,13 @@ and the other control moves, and it returns true only when a value changed. Why:
 doubled the response and the white balance swung forever, and a gain floor the XML does not declare stalled the
 exposure.
 
+### Balance gains keep `BalanceRatioSelector`; white balance reads back (*behaviour*)
+
+`read_balance()`, `write_balance()` and `step_white_balance()` select each colour, then select the entry that was
+selected before, also on failure; a failed restore is returned. They left the last colour selected. `step_white_balance()`
+reads each write back like `step_exposure()`: it returns true, and starts the settling, only when a gain changed. Why: a
+refresh moved the user's selector to Blue, and a camera that ignored a gain write used up the settling frames.
+
 ## Parameters
 
 ### `Setting` moves to `kickcam/Parameters.h`, with parameter files (*addition*)
@@ -119,6 +152,30 @@ exposure.
 `write_parameters()` save and restore a camera's image and acquisition parameters; `format_settings()`,
 `parse_settings()` and `setting_of()` read and write `FEATURE=VALUE` text. Why: one syntax for a parameter file,
 `Acquisition` settings and the tools' arguments.
+
+### `read_parameters()` returns a `ParameterSnapshot`
+
+`read_parameters()` returned `std::vector<Setting>` and left out a feature whose access or value failed to read. It now
+returns `ParameterSnapshot{settings, errors}`, with one error naming each such feature. Why: a read that timed out made
+a partial snapshot look complete, and saving it replaced a good file.
+
+```cpp
+// before
+std::vector<kickcam::Setting> settings = kickcam::read_parameters(features);
+
+// after
+kickcam::ParameterSnapshot parameters = kickcam::read_parameters(features);
+if (not parameters.errors.empty())
+{
+    // partial: report parameters.errors instead of saving parameters.settings
+}
+```
+
+### `write_parameters()` retries only dependency failures (*behaviour*)
+
+A setting that fails with `out_of_range`, `invalid_value`, `not_writable`, `not_available` or `locked` waits for the
+next pass as before. Any other failure, such as `timeout` or `busy`, is final. Why: a command whose acknowledgement
+timed out after it took effect ran again in the next pass.
 
 ## Acquisition
 

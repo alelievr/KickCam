@@ -80,7 +80,8 @@ namespace kickcam::processing
 
         // Pins process-allocated memory for in-place input and even-addressed output. Driver mappings are unsupported.
         // The device can access every page the buffer spans. Keep it allocated until unpin or destruction. Returns
-        // not_implemented if VK_EXT_external_memory_host is missing or the device refuses the memory.
+        // not_implemented if VK_EXT_external_memory_host is missing, the device refuses the memory, or its import
+        // alignment is above the page size and the buffer does not start and end on it.
         result<void> pin(std::span<uint8_t> buffer);
         void unpin(std::span<uint8_t> buffer);
 

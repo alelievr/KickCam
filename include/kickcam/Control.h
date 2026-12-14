@@ -49,13 +49,15 @@ namespace kickcam
     result<bool> step_exposure(genapi::NodeMap& features, processing::AutoExposure& automatic, double level,
                                processing::Exposure const& ceiling);
 
-    // Selects the colour with SFNC BalanceRatioSelector and accesses BalanceRatio. Without a selector, uses RGain,
-    // GGain or BGain. Returns not_available for a missing feature, out_of_range for min above max, or the node's error.
+    // Selects the colour with SFNC BalanceRatioSelector and accesses BalanceRatio, then selects the entry selected
+    // before, also on failure. Without a selector, uses RGain, GGain or BGain. Returns not_available for a missing
+    // feature, out_of_range for min above max, or the node's error.
     result<Reading> read_balance(genapi::NodeMap& features, Colour colour);
     result<void> write_balance(genapi::NodeMap& features, Colour colour, double value);
 
-    // Applies step_feature to the red, green and blue gains in order, with automatic.step damped by the colour's
-    // automatic.damping. Only a write starts the settling. Returns true if any gain changed.
+    // Steps the red, green and blue gains in order as step_feature does, with automatic.step damped by the colour's
+    // automatic.damping, and keeps BalanceRatioSelector as read_balance does. Each write is read back: only a change
+    // starts the settling, also when a later gain fails. Returns true if any gain changed.
     result<bool> step_white_balance(genapi::NodeMap& features, processing::AutoWhiteBalance& automatic,
                                     std::array<float, 3> const& factors);
 

@@ -419,24 +419,25 @@ namespace kickcam::processing
         }
 
         double const pitch = std::hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y) / (COLUMNS - 1);
-        int64_t const half = std::max(int64_t{1}, static_cast<int64_t>(SAMPLE_SHARE * pitch));
+        // Checked in floating point first: corners from a failed fit can be NaN or far outside any integer range.
+        double const half = std::max(1.0, std::floor(SAMPLE_SHARE * pitch));
         std::array<Point, PATCHES> const centres = patch_centres(corners);
         for (Point const& centre : centres)
         {
-            int64_t const x = std::llround(centre.x);
-            int64_t const y = std::llround(centre.y);
-            if (x - half < 0 or y - half < 0 or x + half >= int64_t{frame.width} or y + half >= int64_t{frame.height})
+            double const x = std::round(centre.x);
+            double const y = std::round(centre.y);
+            if (not (x - half >= 0.0 and y - half >= 0.0 and x + half < frame.width and y + half < frame.height))
             {
                 return make_unexpected(Errc::out_of_range);
             }
         }
 
         std::size_t const stride = std::size_t{frame.width} * 3 + frame.padding_x;
+        std::size_t const side = static_cast<std::size_t>(2.0 * half + 1.0);
         for (std::size_t patch = 0; patch < PATCHES; ++patch)
         {
-            std::size_t const left = static_cast<std::size_t>(std::llround(centres[patch].x) - half);
-            std::size_t const top = static_cast<std::size_t>(std::llround(centres[patch].y) - half);
-            std::size_t const side = static_cast<std::size_t>(2 * half + 1);
+            std::size_t const left = static_cast<std::size_t>(std::round(centres[patch].x) - half);
+            std::size_t const top = static_cast<std::size_t>(std::round(centres[patch].y) - half);
             for (std::size_t y = top; y < top + side; ++y)
             {
                 uint8_t const* pixel = frame.buffer.data() + y * stride + left * 3;

@@ -1,6 +1,7 @@
 #include "kickcam/processing/VulkanDemosaic.h"
 
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -632,20 +633,25 @@ namespace kickcam::processing
                                         static_cast<vk::Bool32>(copy), radius_of(filter)};
             return create(values, into);
         };
-        pipelines.clear();
-        if (auto created = specialise(Kind::greens, 0, greens_pipeline); not created)
+        // Built aside: a failure keeps the set in use whole.
+        vk::raii::Pipeline greens{nullptr};
+        vk::raii::Pipeline gbtf_differences{nullptr};
+        vk::raii::Pipeline mlri_differences{nullptr};
+        vk::raii::Pipeline copy{nullptr};
+        std::vector<vk::raii::Pipeline> built;
+        if (auto created = specialise(Kind::greens, 0, greens); not created)
         {
             return created;
         }
-        if (auto created = specialise(Kind::gbtf_differences, 0, gbtf_differences_pipeline); not created)
+        if (auto created = specialise(Kind::gbtf_differences, 0, gbtf_differences); not created)
         {
             return created;
         }
-        if (auto created = specialise(Kind::mlri_differences, 0, mlri_differences_pipeline); not created)
+        if (auto created = specialise(Kind::mlri_differences, 0, mlri_differences); not created)
         {
             return created;
         }
-        if (auto created = specialise(Kind::malvar, 0, copy_pipeline, true); not created)
+        if (auto created = specialise(Kind::malvar, 0, copy, true); not created)
         {
             return created;
         }
@@ -653,21 +659,26 @@ namespace kickcam::processing
         {
             for (Kind kind : {Kind::malvar, Kind::gbtf, Kind::mlri})
             {
-                pipelines.emplace_back(nullptr);
+                built.emplace_back(nullptr);
                 if (filter > 0 and kind == Kind::gbtf)
                 {
                     kind = Kind::filter;
                 }
-                if ((kind == Kind::mlri and filter > 0) or (kind == Kind::mlri and not *greens_pipeline))
+                if ((kind == Kind::mlri and filter > 0) or (kind == Kind::mlri and not *greens))
                 {
                     continue;
                 }
-                if (auto created = specialise(kind, filter, pipelines.back()); not created)
+                if (auto created = specialise(kind, filter, built.back()); not created)
                 {
                     return created;
                 }
             }
         }
+        pipelines = std::move(built);
+        greens_pipeline = std::move(greens);
+        gbtf_differences_pipeline = std::move(gbtf_differences);
+        mlri_differences_pipeline = std::move(mlri_differences);
+        copy_pipeline = std::move(copy);
         return {};
     }
 
@@ -894,8 +905,14 @@ namespace kickcam::processing
         {
             return make_unexpected(Errc::not_implemented);
         }
-        // Importing maps whole pages, including bytes outside the buffer.
+        // Importing maps whole pages, including bytes outside the buffer. An alignment above the page size could also
+        // cover pages the process never mapped.
         uintptr_t const start = reinterpret_cast<uintptr_t>(buffer.data());
+        if (c.import_alignment > static_cast<vk::DeviceSize>(::sysconf(_SC_PAGESIZE))
+            and (start % c.import_alignment != 0 or (start + buffer.size()) % c.import_alignment != 0))
+        {
+            return make_unexpected(Errc::not_implemented);
+        }
         uintptr_t const base = start / c.import_alignment * c.import_alignment;
         uintptr_t const end = (start + buffer.size() + c.import_alignment - 1) / c.import_alignment * c.import_alignment;
         void* const pages = reinterpret_cast<void*>(base);

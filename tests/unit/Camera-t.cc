@@ -269,3 +269,16 @@ TEST_F(AnyCameraVirtual, DestructionDoesNotWaitForABusyDevice)
     camera.reset();
     EXPECT_LT(steady_clock::now() - before, 100ms);
 }
+
+TEST_F(AnyCameraVirtual, MoreBuffersThanAStreamHoldsFailTheStart)
+{
+    Buffers const many{MAX_QUEUED_BUFFERS + 1, WIDTH * HEIGHT};
+    EXPECT_EQ(error_of(start_camera(*camera, many.spans)), Errc::out_of_range);
+    EXPECT_FALSE(sensor.device.acquiring());
+    EXPECT_EQ(camera->features().get<genapi::Integer>("TLParamsLocked")->get(), 0);
+    EXPECT_EQ(camera->stream(), nullptr);
+
+    Buffers const full{MAX_QUEUED_BUFFERS, WIDTH * HEIGHT};
+    ASSERT_TRUE(start_camera(*camera, full.spans));
+    EXPECT_TRUE(sensor.device.acquiring());
+}

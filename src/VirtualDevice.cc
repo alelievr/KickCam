@@ -45,7 +45,7 @@ namespace kickcam
             ++stream_->frames_dropped_;
             return false;
         }
-        Frame& frame = slots_[(head_ + filled_) % VIRTUAL_QUEUE_MAX];
+        Frame& frame = slots_[(head_ + filled_) % MAX_QUEUED_BUFFERS];
         std::span<uint8_t> const buffer = frame.buffer;
         frame = header;
         frame.buffer = buffer;
@@ -136,8 +136,8 @@ namespace kickcam
     {
         assert(device_ != nullptr);
         VirtualDevice& device = *device_;
-        assert(device.count_ < VIRTUAL_QUEUE_MAX);
-        device.slots_[(device.head_ + device.count_) % VIRTUAL_QUEUE_MAX].buffer = buffer;
+        assert(device.count_ < MAX_QUEUED_BUFFERS);
+        device.slots_[(device.head_ + device.count_) % MAX_QUEUED_BUFFERS].buffer = buffer;
         ++device.count_;
     }
 
@@ -157,7 +157,7 @@ namespace kickcam
             return make_unexpected(Errc::timeout);
         }
         Frame const frame = device.slots_[device.head_];
-        device.head_ = (device.head_ + 1) % VIRTUAL_QUEUE_MAX;
+        device.head_ = (device.head_ + 1) % MAX_QUEUED_BUFFERS;
         --device.filled_;
         --device.count_;
         return frame;

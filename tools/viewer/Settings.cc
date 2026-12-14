@@ -110,7 +110,7 @@ namespace kickcam::viewer
 
     void Settings::remember(genapi::NodeMap& features)
     {
-        remembered_ = read_parameters(features);
+        remembered_ = read_parameters(features).settings;
     }
 
     void Settings::set_file(std::string_view path)
@@ -125,7 +125,14 @@ namespace kickcam::viewer
 
     void Settings::save(genapi::NodeMap& features, std::string& message, bool locked, Display const& display)
     {
-        std::vector<Setting> parameters = read_parameters(features);
+        ParameterSnapshot snapshot = read_parameters(features);
+        if (not snapshot.errors.empty())
+        {
+            file_status_.clear();
+            message = std::format("not saved: {}", snapshot.errors.front().message());
+            return;
+        }
+        std::vector<Setting> parameters = std::move(snapshot.settings);
         if (locked)
         {
             // The features locked now read as the values remembered at the start; the others as they are.

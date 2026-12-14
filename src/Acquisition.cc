@@ -39,9 +39,9 @@ namespace kickcam
         {
             return std::unexpected(std::move(opening.error()));
         }
-        if (options.buffers == 0)
+        if (options.buffers == 0 or options.buffers > MAX_QUEUED_BUFFERS)
         {
-            return make_unexpected(Errc::out_of_range, "buffers must be at least 1");
+            return make_unexpected(Errc::out_of_range, std::format("buffers must be from 1 to {}", MAX_QUEUED_BUFFERS));
         }
         return Acquisition{std::move(*opening), std::move(settings), options.buffers};
     }

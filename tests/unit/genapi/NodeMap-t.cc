@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdint>
+#include <limits>
 
 #include "helpers.h"
 
@@ -63,6 +65,34 @@ TEST_F(SetFromText, AnIntegerTakesAWholeDecimal)
     EXPECT_EQ(fractional.error().code, Errc::out_of_range);
     EXPECT_TRUE(fractional.error().detail.starts_with("Width=40.5: ")) << fractional.error().detail;
     EXPECT_EQ(port.memory[0], 40);
+}
+
+TEST_F(SetFromText, AnIntegerDecimalIsExactOrRefused)
+{
+    ASSERT_TRUE(parse(R"(<Integer Name="Big"><pValue>BigReg</pValue></Integer>
+        <IntReg Name="BigReg"><Address>0</Address><Length>8</Length><AccessMode>RW</AccessMode><Sign>Signed</Sign><pPort>Device</pPort></IntReg>)"));
+    Integer& big = *map->get<Integer>("Big");
+    EXPECT_TRUE(set_from_text(*map, "Big", "9007199254740993.0"));
+    EXPECT_EQ(big.get(), 9007199254740993);
+    EXPECT_TRUE(set_from_text(*map, "Big", "12.0"));
+    EXPECT_EQ(big.get(), 12);
+    EXPECT_TRUE(set_from_text(*map, "Big", "1.5e3"));
+    EXPECT_EQ(big.get(), 1500);
+    EXPECT_TRUE(set_from_text(*map, "Big", "-2500e-2"));
+    EXPECT_EQ(big.get(), -25);
+    EXPECT_TRUE(set_from_text(*map, "Big", "+0.000e9"));
+    EXPECT_EQ(big.get(), 0);
+    EXPECT_TRUE(set_from_text(*map, "Big", "-9223372036854775808.0"));
+    EXPECT_EQ(big.get(), std::numeric_limits<int64_t>::min());
+    EXPECT_TRUE(set_from_text(*map, "Big", "9.223372036854775807e18"));
+    EXPECT_EQ(big.get(), std::numeric_limits<int64_t>::max());
+
+    for (char const* text : {"9007199254740992.5", "1.0000000000000000001", "-9223372036854775809", "9223372036854775808.0",
+                             "1e19", "1e-1", "1e-30"})
+    {
+        EXPECT_EQ(error_of(set_from_text(*map, "Big", text)), Errc::out_of_range) << text;
+    }
+    EXPECT_EQ(big.get(), std::numeric_limits<int64_t>::max());
 }
 
 TEST_F(SetFromText, SetNumberWritesAnIntegerOrAFloat)

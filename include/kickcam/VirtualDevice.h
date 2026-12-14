@@ -19,8 +19,6 @@
 
 namespace kickcam
 {
-    constexpr std::size_t VIRTUAL_QUEUE_MAX = 32;
-
     class VirtualStream;
 
     // Use one thread. AcquisitionStart returns Errc::not_available without an open stream.
@@ -68,13 +66,13 @@ namespace kickcam
         bool lost_{false};
         VirtualStream* stream_{nullptr};
         // Oldest first: filled_ frames pushed, then the buffers still free, count_ in all.
-        std::array<Frame, VIRTUAL_QUEUE_MAX> slots_{};
+        std::array<Frame, MAX_QUEUED_BUFFERS> slots_{};
         std::size_t head_{0};
         std::size_t filled_{0};
         std::size_t count_{0};
     };
 
-    // Queue at most VIRTUAL_QUEUE_MAX buffers. Queued buffers survive stop and restart. wait() returns pushed frames in
+    // Queue at most MAX_QUEUED_BUFFERS buffers. Queued buffers survive stop and restart. wait() returns pushed frames in
     // order and Errc::timeout at once when there is none: only push() adds a frame. close() stops acquisition and
     // releases the queued buffers.
     class VirtualStream final : public Stream, private VirtualRegisters::Acquisition
