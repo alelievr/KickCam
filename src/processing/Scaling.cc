@@ -4,6 +4,7 @@
 #include <bit>
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 #include "kickcam/PixelFormat.h"
 
@@ -104,6 +105,10 @@ namespace kickcam::processing
             return std::unexpected(target.error());
         }
         std::size_t const pixels = std::size_t{width} * height;
+        if (pixels > std::numeric_limits<std::size_t>::max() / 3)
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
         switch (target->output)
         {
             case Output::rgb:

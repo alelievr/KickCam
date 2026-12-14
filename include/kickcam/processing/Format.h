@@ -59,7 +59,7 @@ namespace kickcam::processing
     std::size_t line_bytes(Format format, uint32_t width);
 
     // Returns the frame format or the format_of error. Returns out_of_range for zero dimensions, misaligned width, a
-    // short payload or empty JPEG data.
+    // short payload, empty JPEG data or a size beyond the buffer.
     result<Format> image_format(Frame const& frame);
 
     struct Region
@@ -71,8 +71,8 @@ namespace kickcam::processing
     };
 
     // A view of the region in the frame's buffer. Clips the region to the image and aligns it to even Bayer coordinates
-    // and whole packing groups. Returns image_format errors, not_implemented for JPEG or out_of_range if alignment leaves
-    // the region empty.
+    // and whole packing groups. Returns image_format errors, not_implemented for JPEG or out_of_range for a region empty
+    // or outside the image, or that alignment leaves empty.
     result<Frame> crop(Frame const& frame, Region region);
 
     // Decodes count samples from one line (three per RGB pixel, two per YUV pixel). Ignores bits above the sample depth

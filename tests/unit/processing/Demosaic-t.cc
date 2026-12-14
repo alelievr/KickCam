@@ -945,6 +945,8 @@ TEST(Demosaic, ycbcr_refuses_what_its_layout_cannot_hold)
     EXPECT_EQ(error_of(image_bytes(pfnc::YCbCr422_8, 3, 2)), Errc::out_of_range);
     EXPECT_EQ(error_of(image_bytes(pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 4, 3)), Errc::out_of_range);
     EXPECT_EQ(error_of(image_bytes(pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 3, 4)), Errc::out_of_range);
+    EXPECT_EQ(error_of(image_bytes(pfnc::RGB8, UINT32_MAX, UINT32_MAX)), Errc::out_of_range);
+    EXPECT_EQ(error_of(image_bytes(pfnc::YCbCr420_8_YY_CbCr_Semiplanar, 0xFFFF'FFFE, 0xFFFF'FFFE)), Errc::out_of_range);
     EXPECT_EQ(error_of(image_bytes(pfnc::Mono8, 4, 4)), Errc::not_implemented);
 
     Demosaic demosaic{8};

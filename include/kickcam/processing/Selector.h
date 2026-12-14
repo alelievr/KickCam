@@ -62,8 +62,8 @@ namespace kickcam::processing
         // until the next submit. Vulkan writes that storage in place unless the device refused to pin it.
         result<std::span<uint8_t const>> submit(Frame const& frame, Settings const& settings);
 
-        // Returns Errc::timeout while the conversion runs; zero timeout polls. After device loss the next submit opens
-        // Vulkan again. Completion tells whether Vulkan read the frame and wrote the output in place: only then is
+        // Returns Errc::timeout while the conversion runs; zero timeout polls. After another error, such as device loss,
+        // the next submit opens Vulkan again. Completion tells whether Vulkan read the frame and wrote the output in place: only then is
         // there no upload or readback copy.
         result<Completion> wait(nanoseconds timeout);
 

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -310,6 +311,15 @@ TEST(ColorChecker, measure_refuses_what_it_cannot_sample)
     EXPECT_EQ(error_of(measure(frame_of(image, pfnc::RGB8, WIDTH, HEIGHT), off, patches)), Errc::out_of_range);
     EXPECT_EQ(error_of(measure(frame_of(image, pfnc::Mono8, WIDTH, HEIGHT), CORNERS, patches)), Errc::not_implemented);
     EXPECT_EQ(error_of(measure(frame_of(image, pfnc::RGB8, WIDTH, HEIGHT + 1), CORNERS, patches)), Errc::out_of_range);
+    for (double wild : {std::nan(""), std::numeric_limits<double>::infinity(), 1e300, -1e300})
+    {
+        Corners broken = CORNERS;
+        broken[1].x = wild;
+        EXPECT_EQ(error_of(measure(frame_of(image, pfnc::RGB8, WIDTH, HEIGHT), broken, patches)), Errc::out_of_range) << wild;
+        broken = CORNERS;
+        broken[3].y = wild;
+        EXPECT_EQ(error_of(measure(frame_of(image, pfnc::RGB8, WIDTH, HEIGHT), broken, patches)), Errc::out_of_range) << wild;
+    }
     EXPECT_EQ(patches.pixels, (std::array<uint64_t, PATCHES>{}));
 }
 
