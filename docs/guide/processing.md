@@ -42,8 +42,8 @@ writable span as the third argument. For RGB and Y'CbCr conversion, use
 The selector can pass through mono, Bayer, depth, RGB8, BGR8 and YUV 4:2:2.
 Input and output must match in layout, sample depth, Bayer pattern and range.
 For example, `YUV422_8` and `YCbCr422_8` share a layout and range.
-Both mirror flags must be false. Except for YUV, black, white, gains, matrix,
-gamma and curve must have their defaults. YUV passes through at even width only.
+Both mirror flags must be false. Except for YUV, black, black offsets, white,
+gains, matrix, gamma and curve must have their defaults. YUV passes through at even width only.
 `Settings::detail` does not affect passthrough.
 
 With caller output, allow `line_bytes(format, width) * height` bytes. The
@@ -124,7 +124,10 @@ with no conversion in flight.
 
 By default, `Settings` produces RGB8 with a linear curve, Malvar-He-Cutler
 interpolation and no mirroring. Black and white are fractions of full scale
-(0 and 1 by default). Gains are in red, green, blue order and default to one.
+(0 and 1 by default). `black_offsets` raise black for red, green and blue
+samples apart, for a camera whose black is tinted; the range stays
+`white - black`, so an offset only subtracts. Gains are in red, green, blue
+order and default to one.
 `gamma` raises the linear values to `1 / gamma` before the output curve: above
 1 it lifts the mid-tones, below 1 it darkens them. It is rounded to steps of
 `GAMMA_STEP` (0.05) within `GAMMA_MIN` and `GAMMA_MAX` (0.5 and 2); a value
@@ -457,8 +460,10 @@ points and a gamma for `Settings`, measured with
 `accumulate(frame, 0.0f, 1.0f, ...)` on the frame before any of them apply.
 Black and white leave `clip` (0.2%) of the samples beyond each end, black at
 most `black_max` (0.1) and white at least `white_min` (0.5), so a dark frame
-is not stretched into noise. The gamma brings the mean between them to `mid`
-(0.18 linear, mid-grey once encoded with `Curve::srgb`). Each call moves the
+is not stretched into noise. The gamma brings the log average between them
+to `mid` (0.18 linear, mid-grey once encoded with `Curve::srgb`), but only
+lifts: it stays at 1 or more, since a bright area such as a white card would
+otherwise darken the subject. Each call moves the
 `smoothing` share (a quarter) of the way from the current tone, which keeps
 the image from flickering. The camera is unchanged, so no settling applies.
 
@@ -481,11 +486,17 @@ to correct, with the identity matrix and usually `Curve::srgb`.
    `Errc::out_of_range`. `patch_centres(corners)`
    gives all 24 centres. Accumulate several frames with unchanged settings
    and corners in the same `Patches` object. A channel at or above 250 in
-   any sampled pixel excludes its patch. Empty patches and patches with a
+   any sampled pixel excludes its patch, and so does a channel at or below
+   1: the camera crushed it to black. Empty patches and patches with a
    zero channel mean are also excluded.
 3. **Fit.** `fit(patches, settings)` balances white on the grey row, then
    fits each matrix row by least squares on linear values, each row summing
-   to one so that grey stays grey. Green gain stays fixed. Copy `gains` and `matrix` into
+   to one so that grey stays grey. Green gain stays fixed. With three greys or
+   more, the line through the greys gives each colour's value at black: what
+   the camera adds, through glare or its own contrast stage. A matrix cannot
+   subtract it, so the fit tries removing none, a quarter, half, three
+   quarters or all of it with `black_offsets`, and keeps the share with the
+   lowest colour error. Copy `gains`, `matrix` and `black_offsets` into
    `Settings`. `before` and `after` give the CIE76 mean and max over the
    patches used, after balancing, before and after the matrix.
 
@@ -506,7 +517,8 @@ if (fitted)
 }
 ```
 
-`fit` returns `Errc::invalid_parameter` for a nonidentity input matrix. It
+`fit` returns `Errc::invalid_parameter` for a nonidentity input matrix or a
+gamma other than 1. It
 returns `Errc::not_available` if fewer than two greys or fewer than twelve
 patches in total are usable. A gain or coefficient beyond the settings
 bounds returns `Errc::out_of_range`. The Python module offers the same steps on a

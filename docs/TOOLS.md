@@ -77,15 +77,25 @@ Select a camera and press Start. The window shows the latest complete frame,
 frame rate, the stream counters and a warning when the last second lost
 frames. The Display section sets black and white levels and a gamma, or
 derives them from each frame with "auto levels", and mirrors the image for a
-camera whose `ReverseX` or `ReverseY` does nothing. In the live view, the mouse
+camera whose `ReverseX` or `ReverseY` does nothing. For Bayer cameras, "Calibrate
+with a ColorChecker" finds a 24-patch chart framed whole over 8 frames,
+outlines its patches, then fits the display's gains and colour matrix and
+reports the colour error before and after; "Reset colour" returns to neutral.
+See [Calibrate colour with a ColorChecker](guide/processing.md#calibrate-colour-with-a-colorchecker). In the live view, the mouse
 wheel zooms around the cursor, a right
 drag pans and a right double-click fits the image again. The Settings tab
 lists every feature under the XML's `Root` category,
 with a name filter. Each read is a device round trip: values refresh on
 Refresh, after a write and after a start or stop. Save and Load write and read
 a parameter file, named after the camera's serial number by default, in the
-format of [parameter files](guide/any-camera.md#save-and-load-parameters);
-stop the acquisition first. Discovery runs on the GUI
+format of [parameter files](guide/any-camera.md#save-and-load-parameters).
+While the camera streams, Save writes the parameters it locked as they were
+at Start, and Load stops the acquisition, loads, then starts it again. "Save as..." and "Load..."
+open the desktop's file dialog (on Linux, kdialog or zenity must be
+installed); Save and Load use the path typed in the field. A colour calibration other than neutral is saved
+with them as `KickCam.Gains` (red, green, blue) and `KickCam.Matrix` (nine
+row-major coefficients): GenICam feature names hold no dot, so these lines
+never reach the camera. Load applies them to the display. Discovery runs on the GUI
 thread. Its GigE timeout defaults to 1000 ms (`--timeout MS`).
 
 Stop acquisition before changing format or resolution. The available frame

@@ -30,6 +30,7 @@
 #include "kickcam/processing/Statistics.h"
 #include "kickcam/version.h"
 
+#include "Calibration.h"
 #include "Display.h"
 #include "GuiApp.h"
 #include "Labels.h"
@@ -71,7 +72,8 @@ namespace
     constexpr int BALANCE_STEPS = 30; // the most measurements of a one-shot balance, which ends once settled
 
     constexpr double HIGHLIGHTS = 0.02;
-    constexpr double EXPOSURE_TARGET = 110.0 / 255.0;
+    constexpr double ENCODED_TARGET = 110.0 / 255.0; // mid-grey on samples encoded for the screen
+    constexpr double LINEAR_TARGET = 0.18;
     constexpr processing::Exposure UNBOUNDED{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
 
     constexpr std::array<char const*, 3> COLOUR_NAMES{"Red", "Green", "Blue"};
@@ -154,7 +156,6 @@ namespace
                 file = found.info.model;
             }
             settings_.set_file(std::format("{}.txt", file));
-            exposure_auto_.target = EXPOSURE_TARGET;
             for (std::size_t i = 0; i < FEATURES.size(); ++i)
             {
                 features_[i].node = features().get(FEATURES[i]);
@@ -181,6 +182,7 @@ namespace
 
         void start()
         {
+            settings_.remember(features());
             auto size = payload_size(features());
             if (not size)
             {
@@ -251,6 +253,18 @@ namespace
                     log_.info("acquisition stopped");
                 }
                 refresh_all();
+                // start() sets acquiring_ before the stream exists: nothing after it may read the stream.
+                if (reload_ and not acquiring_)
+                {
+                    reload_ = false;
+                    std::string message;
+                    settings_.load(features(), message, display_);
+                    if (not message.empty())
+                    {
+                        log_.error(message);
+                    }
+                    start();
+                }
             }
 
             auto const now = steady_clock::now();
@@ -284,6 +298,11 @@ namespace
                 return;
             }
             last_frame_ = *latest;
+            if (calibration_.running() and calibration_.add(*latest))
+            {
+                processing::ColorFit const& fitted = *calibration_.fitted();
+                display_.set_colour(fitted.gains, fitted.matrix, fitted.black_offsets);
+            }
             if (auto_tone_)
             {
                 adjust_tone(*latest);
@@ -333,13 +352,18 @@ namespace
                 if (ImGui::BeginTabItem("Settings"))
                 {
                     std::string message;
-                    if (settings_.draw(features(), message, locked()))
+                    if (settings_.draw(features(), message, locked(), display_))
                     {
                         refresh_all();
                     }
                     if (not message.empty())
                     {
                         log_.error(message);
+                    }
+                    if (settings_.take_load_request())
+                    {
+                        reload_ = true;
+                        stop();
                     }
                     ImGui::EndTabItem();
                 }
@@ -562,7 +586,12 @@ namespace
             {
                 return;
             }
-            auto level = viewer::mean_level(frame, HIGHLIGHTS);
+            exposure_auto_.target = LINEAR_TARGET;
+            if (auto format = processing::format_of(frame.pixel_format); format and viewer::gamma_encoded(format->layout))
+            {
+                exposure_auto_.target = ENCODED_TARGET;
+            }
+            auto level = viewer::exposure_level(frame, HIGHLIGHTS, exposure_auto_.target);
             if (not level)
             {
                 return;
@@ -1059,6 +1088,34 @@ namespace
                 draw_balance();
             }
 
+            processing::Layout layout = processing::Layout::mono;
+            if (last_frame_)
+            {
+                auto format = processing::format_of(last_frame_->pixel_format);
+                if (format)
+                {
+                    layout = format->layout;
+                }
+            }
+
+            ImGui::SeparatorText("Colour calibration");
+            ImGui::BeginDisabled(layout != processing::Layout::bayer or calibration_.running());
+            if (ImGui::Button("Calibrate with a ColorChecker"))
+            {
+                calibration_.start(display_.settings());
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("KickCam finds a 24-patch ColorChecker over 8 frames, then fits the display's gains and colour\n"
+                                  "matrix. Bayer frames only: the display applies gains and a matrix to them alone.");
+            ImGui::SameLine();
+            if (ImGui::Button("Reset colour"))
+            {
+                display_.set_colour({1.0f, 1.0f, 1.0f}, processing::IDENTITY, {});
+            }
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", calibration_.status().c_str());
+            ImGui::PopTextWrapPos();
+
             ImGui::SeparatorText("Display");
             bool mirror_x = display_.mirror_x();
             bool mirror_y = display_.mirror_y();
@@ -1069,15 +1126,6 @@ namespace
                 display_.set_mirror(mirror_x, mirror_y);
             }
             ImGui::SetItemTooltip("Mirrors the image on this display only, for a camera whose ReverseX or ReverseY does nothing.");
-            processing::Layout layout = processing::Layout::mono;
-            if (last_frame_)
-            {
-                auto format = processing::format_of(last_frame_->pixel_format);
-                if (format)
-                {
-                    layout = format->layout;
-                }
-            }
             if (layout == processing::Layout::depth)
             {
                 draw_depth_range();
@@ -1413,6 +1461,32 @@ namespace
                 std::string const label = std::format("x{:.1f}", zoom_);
                 drawing->AddText(ImVec2(origin.x + 8.0f, origin.y + 8.0f), IM_COL32(255, 255, 255, 220), label.c_str());
             }
+            // The screen position of a point of the frame, in pixels.
+            auto screen_of = [&](double x, double y)
+            {
+                if (display_.mirror_x())
+                {
+                    x = width - x;
+                }
+                if (display_.mirror_y())
+                {
+                    y = height - y;
+                }
+                return ImVec2(origin.x + (static_cast<float>(x) / width - uv0.x) / span * size.x,
+                              origin.y + (static_cast<float>(y) / height - uv0.y) / span * size.y);
+            };
+            drawing->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
+            if (calibration_.running() and calibration_.corners())
+            {
+                processing::Corners const& corners = *calibration_.corners();
+                double const half = std::hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y) / 5.0 / 4.0;
+                for (processing::Point const& centre : processing::patch_centres(corners))
+                {
+                    drawing->AddRect(screen_of(centre.x - half, centre.y - half), screen_of(centre.x + half, centre.y + half),
+                                     IM_COL32(0, 255, 0, 220));
+                }
+            }
+            drawing->PopClipRect();
             if (not white_balance_adjustable())
             {
                 return;
@@ -1438,23 +1512,9 @@ namespace
                                                 REFERENCE_SIZE, REFERENCE_SIZE};
             }
             processing::Region const patch = reference(image_width, image_height);
-            uint32_t left = patch.x;
-            uint32_t top = patch.y;
-            if (display_.mirror_x())
-            {
-                left = image_width - patch.x - patch.width;
-            }
-            if (display_.mirror_y())
-            {
-                top = image_height - patch.y - patch.height;
-            }
-            auto screen_at = [&](uint32_t x, uint32_t y)
-            {
-                return ImVec2(origin.x + (static_cast<float>(x) / width - uv0.x) / span * size.x,
-                              origin.y + (static_cast<float>(y) / height - uv0.y) / span * size.y);
-            };
             drawing->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
-            drawing->AddRect(screen_at(left, top), screen_at(left + patch.width, top + patch.height), IM_COL32(255, 255, 255, 200));
+            drawing->AddRect(screen_of(patch.x, patch.y), screen_of(patch.x + patch.width, patch.y + patch.height),
+                             IM_COL32(255, 255, 255, 200));
             drawing->PopClipRect();
         }
 
@@ -1477,6 +1537,7 @@ namespace
         processing::AutoWhiteBalance balance_auto_;
         int balance_steps_{0};
         std::optional<std::array<double, 3>> balance_reference_; // red, green and blue gains at the first read
+        viewer::Calibration calibration_;
         bool auto_tone_{false};
         processing::AutoTone tone_auto_;
         float zoom_{1.0f};
@@ -1486,6 +1547,7 @@ namespace
         int wanted_packet_size_;
         bool acquiring_{false}; // started or starting
         bool changing_{false};  // a start or stop under way
+        bool reload_{false};    // a stop under way to load the parameter file, then start again
         Next next_{Next::stay};
         std::size_t payload_size_{0};
 

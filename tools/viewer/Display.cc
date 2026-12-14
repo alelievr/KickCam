@@ -506,6 +506,19 @@ void main()
         settings_.detail = detail;
     }
 
+    void Display::set_colour(std::array<float, 3> const& gains, std::array<float, 9> const& matrix,
+                             std::array<float, 3> const& black_offsets)
+    {
+        settings_.gains = gains;
+        settings_.matrix = matrix;
+        settings_.black_offsets = black_offsets;
+    }
+
+    processing::Settings const& Display::settings() const
+    {
+        return settings_;
+    }
+
     void Display::set_mirror(bool x, bool y)
     {
         settings_.reverse_x = x;
