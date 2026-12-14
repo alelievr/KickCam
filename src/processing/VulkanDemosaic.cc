@@ -333,8 +333,11 @@ namespace kickcam::processing
         std::string name;
         vk::raii::Device device{nullptr};
         vk::raii::Queue queue{nullptr};
+        uint32_t family{};                 // the queue's
         vk::DeviceSize import_alignment{}; // 0 without VK_EXT_external_memory_host
         bool dma_buf_import{};             // VK_EXT_external_memory_dma_buf, enabled
+        // Where submit releases dma-bufs: VK_QUEUE_FAMILY_FOREIGN_EXT with VK_EXT_queue_family_foreign, enabled.
+        uint32_t foreign{vk::QueueFamilyExternal};
         vk::PhysicalDeviceLimits limits{};
         double tick{};                     // nanoseconds per timestamp tick, 0 without timestamps
         uint64_t tick_mask{};
@@ -476,7 +479,7 @@ namespace kickcam::processing
 
         float const priority = 1.0f;
         vk::DeviceQueueCreateInfo const queue_info{.queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &priority};
-        std::array<char const*, 5> enabled{};
+        std::array<char const*, 6> enabled{};
         uint32_t count = 0;
         if (host_import)
         {
@@ -486,6 +489,11 @@ namespace kickcam::processing
         {
             enabled[count++] = vk::KHRExternalMemoryFdExtensionName;
             enabled[count++] = vk::EXTExternalMemoryDmaBufExtensionName;
+            if (has(vk::EXTQueueFamilyForeignExtensionName))
+            {
+                enabled[count++] = vk::EXTQueueFamilyForeignExtensionName;
+                foreign = vk::QueueFamilyForeignEXT;
+            }
         }
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{.pipelineExecutableInfo = vk::True};
         vk::PhysicalDeviceShaderClockFeaturesKHR clock{.shaderSubgroupClock = vk::True};
@@ -518,6 +526,7 @@ namespace kickcam::processing
             dma_buf_import = false;
         }
         queue = device.getQueue(family, 0);
+        this->family = family;
         return {};
     }
 
@@ -1358,9 +1367,22 @@ namespace kickcam::processing
         {
             c.commands.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *c.queries, 3);
         }
-        vk::MemoryBarrier const barrier{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .dstAccessMask = vk::AccessFlagBits::eHostRead};
-        c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, barrier, nullptr,
-                                   nullptr);
+        if (dma_buf)
+        {
+            // Without the release, the image is undefined to the engine that reads the dma-buf next. The host then reads
+            // only probes: a host barrier on top of the release costs Thor up to 3 us per frame.
+            vk::BufferMemoryBarrier const release{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .srcQueueFamilyIndex = c.family,
+                                                  .dstQueueFamilyIndex = c.foreign, .buffer = *dma_buf->buffer.buffer,
+                                                  .offset = image->offset, .size = image->pitch * (height - 1) + row};
+            c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eBottomOfPipe, {}, nullptr,
+                                       release, nullptr);
+        }
+        if (not dma_buf or c.probed > 0)
+        {
+            vk::MemoryBarrier const barrier{.srcAccessMask = vk::AccessFlagBits::eShaderWrite, .dstAccessMask = vk::AccessFlagBits::eHostRead};
+            c.commands.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, barrier, nullptr,
+                                       nullptr);
+        }
         if (auto ended = c.commands.end(); not ended)
         {
             return failure(ended.error());

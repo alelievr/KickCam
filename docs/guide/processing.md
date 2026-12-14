@@ -370,15 +370,20 @@ libraries: the caller allocates the surface. `Selector` does not take
 dma-bufs: use `VulkanDemosaic` directly, and after `Errc::device_lost`
 create it again and pin the descriptor again.
 
-Synchronisation stops at `wait`: once it succeeds the shader's writes are
-complete and in memory, and nothing more is done for the consumer. KickCam
-releases the buffer to no other queue family (no `VK_QUEUE_FAMILY_EXTERNAL`
-or `VK_QUEUE_FAMILY_FOREIGN_EXT` ownership transfer) and calls no
-`NvBufSurfaceSyncForCpu` or `NvBufSurfaceSyncForDevice`. A consumer that needs
-an acquire, such as another Vulkan device importing the same dma-buf, or CPU
-reads through `NvBufSurfaceMap`, does it on its side. Likewise, the caller
-makes sure no consumer still reads the surface before submitting the next
-frame into it.
+Synchronisation ends at `wait`. Vulkan leaves memory that a queue wrote
+undefined to any other engine until the queue releases it, so each `submit`
+into a dma-buf records the release half of a queue family ownership
+transfer: the image's rows, from `offset` to the end of the last row, go to
+`VK_QUEUE_FAMILY_FOREIGN_EXT`, or to `VK_QUEUE_FAMILY_EXTERNAL` where the
+driver lacks VK_EXT_queue_family_foreign. Once `wait` succeeds the release
+has completed and the image is complete in memory for VIC, NVENC, CUDA or the
+CPU. The consumer does its half: another Vulkan device acquires the same
+range from the foreign queue family, and CPU reads through `NvBufSurfaceMap`
+follow `NvBufSurfaceSyncForCpu`. KickCam calls no `NvBufSurfaceSync`
+function. On Thor the release costs nothing measurable: it takes the place
+of the host barrier that pinned targets need. The caller makes sure no
+consumer still reads the surface before submitting the next frame into it;
+that `submit` overwrites the rows without acquiring them back.
 
 ```cpp
 NvBufSurfaceCreateParams params{};

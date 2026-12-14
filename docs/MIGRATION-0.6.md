@@ -95,6 +95,9 @@ check(demosaic.pin(fd)); // once
 check(demosaic.submit(frame, settings, {fd, plane.planeParams.offset[0], plane.planeParams.pitch[0]}));
 ```
 
+Each `submit` releases the image's rows to `VK_QUEUE_FAMILY_FOREIGN_EXT`: once `wait` succeeds they are complete for the
+next engine, which acquires them on its side, such as `NvBufSurfaceSyncForCpu` before CPU reads.
+
 ### `shades_of_grey()`, `grey_edge()` and their sums (*addition*)
 
 `Statistics::powers` and `Statistics::edges` hold, per zone, the sums `shades_of_grey()` and `grey_edge()` balance.

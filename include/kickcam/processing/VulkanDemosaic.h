@@ -109,8 +109,9 @@ namespace kickcam::processing
         // As above, into a pinned dma-buf at the image's offset and pitch, both multiples of 4. Jetson's GPU writes an
         // NvBufSurface past its L2 cache: the image streams to memory during the shader instead of being written back
         // after it. Returns not_implemented for 4:2:0 output, and out_of_range for a pitch under the output's row or
-        // rows past the end of the buffer. Once wait succeeds the image is in memory; KickCam makes no queue family
-        // ownership transfer and no NvBufSurfaceSync call, so a consumer that needs one does it on its side.
+        // rows past the end of the buffer. Each submit releases the image's rows to VK_QUEUE_FAMILY_FOREIGN_EXT, or to
+        // VK_QUEUE_FAMILY_EXTERNAL without VK_EXT_queue_family_foreign: once wait succeeds they are complete in memory
+        // for the next engine, which acquires them on its side, such as NvBufSurfaceSyncForCpu before CPU reads.
         result<void> submit(Frame const& frame, Settings const& settings, DmaBufImage const& out);
 
         // Returns Errc::timeout while conversion runs. Zero timeout polls. After another error, such as device_lost,
