@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -365,6 +366,31 @@ TEST(ColorChecker, fit_leaves_out_clipped_and_black_patches)
     EXPECT_FALSE(fitted->used[17]);
     EXPECT_TRUE(fitted->used[16]);
     expect_true_matrix(*fitted);
+    EXPECT_EQ(fitted->patches[18].error_after, 0.0);
+}
+
+TEST(ColorChecker, fit_gives_each_patch_its_colours_and_errors)
+{
+    std::vector<uint8_t> image = render(seen_by_the_camera());
+    auto fitted = fit(measured(image), developed());
+    ASSERT_TRUE(fitted);
+    double before = 0.0;
+    double after = 0.0;
+    double worst = 0.0;
+    for (PatchFit const& patch : fitted->patches)
+    {
+        before += patch.error_before / PATCHES;
+        after += patch.error_after / PATCHES;
+        worst = std::max(worst, patch.error_after);
+    }
+    EXPECT_NEAR(before, fitted->before.mean, 1e-9);
+    EXPECT_NEAR(after, fitted->after.mean, 1e-9);
+    EXPECT_EQ(worst, fitted->after.max);
+    // Neutral 5 is grey before the matrix too: balancing makes it so.
+    PatchFit const& grey = fitted->patches[21];
+    EXPECT_NEAR(grey.before[0], grey.before[1], 0.01);
+    EXPECT_NEAR(grey.before[2], grey.before[1], 0.01);
+    EXPECT_NEAR(grey.after[1], std::pow((122.0 / 255.0 + 0.055) / 1.055, 2.4), 0.01);
 }
 
 TEST(ColorChecker, fit_removes_an_offset_the_camera_adds_per_colour)

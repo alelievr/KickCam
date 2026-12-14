@@ -74,6 +74,17 @@ gives the lowest colour error; copy them into `Settings::black_offsets` with the
 patch with a channel at or below `CRUSHED` (1) as it flags one at or past `CLIPPED`. Why: on the GE134GC the camera's
 contrast stage adds a tinted offset, and higher contrast crushes dark channels that skewed the fit.
 
+### `ZONES` 8 -> 16, `GreyZones::grid` and `grey_map()` (*behaviour*)
+
+`Statistics` holds 16 x 16 zones. `grey_world(stats, gains, zones)` judges areas of `zones.grid` x `zones.grid`
+(8 by default, the former zones), and `grey_map()` returns them. Why: the grey area size becomes a choice, and the
+areas used can be shown. Code that indexes `Statistics::sums` or `cells` by position uses `ZONES` for the row length.
+
+### `shades_of_grey()`, `grey_edge()` and their sums (*addition*)
+
+`Statistics::powers` and `Statistics::edges` hold, per zone, the sums `shades_of_grey()` and `grey_edge()` balance.
+Why: two white balance estimates that a large area of one colour fools less than `grey_world()`.
+
 ## Streams
 
 ### `StreamStatus::frames_incomplete` -> one count per `FrameStatus`

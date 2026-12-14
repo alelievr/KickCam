@@ -12,6 +12,13 @@ namespace kickcam::processing
     {
         constexpr uint32_t STEP = 4; // cells
 
+        // RGB of a Bayer cell, green averaged. Kept: green at 2% of the range or more, no sample above 95%.
+        struct Cell
+        {
+            std::array<uint32_t, 3> rgb;
+            bool kept;
+        };
+
         void add(std::array<uint64_t, 3> const& zone, std::array<double, 3>& sums)
         {
             for (std::size_t channel = 0; channel < sums.size(); ++channel)
@@ -113,33 +120,59 @@ namespace kickcam::processing
         std::size_t const green = red ^ 1;
         uint32_t row = (first + 1) / 2;
         row = (row + STEP - 1) / STEP * STEP;
+        auto read = [&](uint32_t cell_row, uint32_t cell_column)
+        {
+            uint8_t const* top = frame.buffer.data() + 2 * std::size_t{cell_row} * stride;
+            std::array<uint16_t, 4> cell;
+            std::size_t const offset = line_bytes(*format, 2 * cell_column);
+            unpack(format->depth, top + offset, 2, cell.data());
+            unpack(format->depth, top + stride + offset, 2, cell.data() + 2);
+            for (uint16_t& sample : cell)
+            {
+                sample = static_cast<uint16_t>(std::clamp<uint32_t>(sample, low, high) - low);
+            }
+            uint32_t const g = (cell[green] + cell[green ^ 3] + 1) / 2;
+            bool const kept = 50 * g >= range and 20 * uint32_t{*std::ranges::max_element(cell)} <= 19 * range;
+            return Cell{{cell[red], g, cell[blue]}, kept};
+        };
         for (; row < rows and 2 * row < last; row += STEP)
         {
-            uint8_t const* top = frame.buffer.data() + 2 * std::size_t{row} * stride;
             std::size_t const zone_row = std::size_t{row} * ZONES / rows * ZONES;
             for (uint32_t column = 0; column < columns; column += STEP)
             {
-                std::array<uint16_t, 4> cell;
-                std::size_t const offset = line_bytes(*format, 2 * column);
-                unpack(format->depth, top + offset, 2, cell.data());
-                unpack(format->depth, top + stride + offset, 2, cell.data() + 2);
-                for (uint16_t& sample : cell)
-                {
-                    sample = static_cast<uint16_t>(std::clamp<uint32_t>(sample, low, high) - low);
-                }
-                uint32_t const r = cell[red];
-                uint32_t const g = (cell[green] + cell[green ^ 3] + 1) / 2;
-                uint32_t const b = cell[blue];
-                count((r + 2 * g + b + 2) / 4, statistics);
-                if (50 * g < range or 20 * uint32_t{*std::ranges::max_element(cell)} > 19 * range)
+                auto const [rgb, kept] = read(row, column);
+                count((rgb[0] + 2 * rgb[1] + rgb[2] + 2) / 4, statistics);
+                if (not kept)
                 {
                     continue;
                 }
                 std::size_t const zone = zone_row + std::size_t{column} * ZONES / columns;
-                statistics.sums[zone][0] += r;
-                statistics.sums[zone][1] += g;
-                statistics.sums[zone][2] += b;
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                {
+                    statistics.sums[zone][channel] += rgb[channel];
+                    double const level = static_cast<double>(rgb[channel]) / static_cast<double>(range);
+                    double const square = level * level;
+                    static_assert(SHADES == 6);
+                    statistics.powers[zone][channel] += square * square * square;
+                }
                 ++statistics.cells[zone];
+                // Two cells away: four pixels start a packing group in every packed depth.
+                if (column + 2 >= columns or row + 2 >= rows)
+                {
+                    continue;
+                }
+                Cell const right = read(row, column + 2);
+                Cell const below = read(row + 2, column);
+                if (not right.kept or not below.kept)
+                {
+                    continue;
+                }
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                {
+                    double const dx = static_cast<double>(right.rgb[channel]) - static_cast<double>(rgb[channel]);
+                    double const dy = static_cast<double>(below.rgb[channel]) - static_cast<double>(rgb[channel]);
+                    statistics.edges[zone][channel] += std::sqrt(dx * dx + dy * dy);
+                }
             }
         }
         return {};
@@ -155,39 +188,108 @@ namespace kickcam::processing
         return balance(sums, {1.0f, 1.0f, 1.0f});
     }
 
+    result<GreyMap> grey_map(Statistics const& statistics, std::array<float, 3> const& gains, GreyZones const& zones)
+    {
+        assert(zones.grid > 0 and zones.grid <= ZONES and ZONES % zones.grid == 0);
+        if (not std::ranges::all_of(gains, [](float gain) { return gain > 0.0f; }))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        std::size_t const merge = ZONES / zones.grid;
+        GreyMap map;
+        std::size_t usable = 0;
+        std::size_t greys = 0;
+        for (std::size_t area = 0; area < zones.grid * zones.grid; ++area)
+        {
+            std::size_t const first = area / zones.grid * merge * ZONES + area % zones.grid * merge;
+            std::array<double, 3> sums{};
+            for (std::size_t y = 0; y < merge; ++y)
+            {
+                for (std::size_t x = 0; x < merge; ++x)
+                {
+                    add(statistics.sums[first + y * ZONES + x], sums);
+                }
+            }
+            if (sums[0] == 0.0 or sums[2] == 0.0)
+            {
+                continue;
+            }
+            ++usable;
+            double const green = gains[1] * sums[1];
+            double const red = std::log(gains[0] * sums[0] / green);
+            double const blue = std::log(gains[2] * sums[2] / green);
+            if (std::abs(red) >= zones.tint or std::abs(blue) >= zones.tint)
+            {
+                continue;
+            }
+            ++greys;
+            for (std::size_t y = 0; y < merge; ++y)
+            {
+                for (std::size_t x = 0; x < merge; ++x)
+                {
+                    map.grey.set(first + y * ZONES + x);
+                }
+            }
+        }
+        map.enough = greys > 0 and static_cast<double>(greys) >= zones.share * static_cast<double>(usable);
+        return map;
+    }
+
     result<std::array<float, 3>> grey_world(Statistics const& statistics, std::array<float, 3> const& gains,
                                             GreyZones const& zones)
+    {
+        auto const map = grey_map(statistics, gains, zones);
+        if (not map)
+        {
+            return std::unexpected(map.error());
+        }
+        std::array<double, 3> sums{};
+        for (std::size_t zone = 0; zone < ZONES * ZONES; ++zone)
+        {
+            if (map->grey.test(zone) or not map->enough)
+            {
+                add(statistics.sums[zone], sums);
+            }
+        }
+        return balance(sums, gains);
+    }
+
+    result<std::array<float, 3>> shades_of_grey(Statistics const& statistics, std::array<float, 3> const& gains)
     {
         if (not std::ranges::all_of(gains, [](float gain) { return gain > 0.0f; }))
         {
             return make_unexpected(Errc::out_of_range);
         }
-        std::array<double, 3> all{};
-        std::array<double, 3> grey{};
-        std::size_t usable = 0;
-        std::size_t greys = 0;
-        for (std::array<uint64_t, 3> const& zone : statistics.sums)
+        std::array<double, 3> norms{};
+        for (std::array<double, 3> const& zone : statistics.powers)
         {
-            add(zone, all);
-            if (zone[0] == 0 or zone[2] == 0)
+            for (std::size_t channel = 0; channel < 3; ++channel)
             {
-                continue;
-            }
-            ++usable;
-            double const green = gains[1] * static_cast<double>(zone[1]);
-            double const red = std::log(gains[0] * static_cast<double>(zone[0]) / green);
-            double const blue = std::log(gains[2] * static_cast<double>(zone[2]) / green);
-            if (std::abs(red) < zones.tint and std::abs(blue) < zones.tint)
-            {
-                ++greys;
-                add(zone, grey);
+                norms[channel] += zone[channel];
             }
         }
-        if (greys > 0 and static_cast<double>(greys) >= zones.share * static_cast<double>(usable))
+        for (double& norm : norms)
         {
-            return balance(grey, gains);
+            norm = std::pow(norm, 1.0 / SHADES);
         }
-        return balance(all, gains);
+        return balance(norms, gains);
+    }
+
+    result<std::array<float, 3>> grey_edge(Statistics const& statistics, std::array<float, 3> const& gains)
+    {
+        if (not std::ranges::all_of(gains, [](float gain) { return gain > 0.0f; }))
+        {
+            return make_unexpected(Errc::out_of_range);
+        }
+        std::array<double, 3> sums{};
+        for (std::array<double, 3> const& zone : statistics.edges)
+        {
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                sums[channel] += zone[channel];
+            }
+        }
+        return balance(sums, gains);
     }
 
     result<double> mean_level(Statistics const& statistics, double highlights)

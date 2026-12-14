@@ -623,8 +623,10 @@ namespace kickcam::processing
                 {
                     balanced[c] = original[patch][c] * balance[c] * exposure;
                 }
+                Rgb const corrected = times(matrix, linear[patch]);
                 double const before = delta_e(balanced, expected);
-                double const after = delta_e(times(matrix, linear[patch]), expected);
+                double const after = delta_e(corrected, expected);
+                fitted.patches[patch] = {balanced, corrected, before, after};
                 fitted.before.mean += before / static_cast<double>(used);
                 fitted.after.mean += after / static_cast<double>(used);
                 fitted.before.max = std::max(fitted.before.max, before);

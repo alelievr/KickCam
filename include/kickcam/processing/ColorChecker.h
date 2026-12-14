@@ -59,6 +59,15 @@ namespace kickcam::processing
         double max;
     };
 
+    // A patch as before and after measure, in linear sRGB scaled to the references, with its CIE76 error.
+    struct PatchFit
+    {
+        std::array<double, 3> before;
+        std::array<double, 3> after;
+        double error_before;
+        double error_after;
+    };
+
     struct ColorFit
     {
         std::array<float, 3> gains;         // the settings' gains corrected by the grey row, green unchanged
@@ -67,6 +76,7 @@ namespace kickcam::processing
         std::array<bool, PATCHES> used;
         DeltaE before;                      // balanced, with the settings' black offsets and without the matrix
         DeltaE after;                       // with the gains, black offsets and matrix
+        std::array<PatchFit, PATCHES> patches; // zero for a patch not used
     };
 
     // Use the settings that produced the frames. A nonidentity matrix or a gamma other than 1 returns invalid_parameter.

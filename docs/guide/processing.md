@@ -359,7 +359,7 @@ half scale for a noisy frame three times larger.
 
 For a complete raw Bayer frame, start with `Statistics stats{}` and call
 `accumulate(frame, black, white, 0, frame.height, stats)`. It samples Bayer
-cells across an 8 x 8 grid. The exposure measurement includes all sampled
+cells across a 16 x 16 grid of zones. The exposure measurement includes all sampled
 cells in a 64-bin luminance histogram. White balance excludes cells that are
 too dark or saturated. Mono, RGB, BGR and YUV frames fill only the
 histogram, one pixel in eight along each axis, so they support exposure but
@@ -371,11 +371,19 @@ and packing groups.
   fraction of the range, leaving out the brightest `highlights` share of the
   cells (0 by default; 0.02 keeps a lamp in view from darkening the scene).
 - **White balance.** `grey_world(stats)` gives red and blue gains relative to
-  green over all zones. `grey_world(stats, gains, zones)` prefers the zones
+  green over all zones. `grey_world(stats, gains, zones)` prefers the areas
   that look grey once `gains` apply: both `|log(red / green)|` and
-  `|log(blue / green)|` below `zones.tint` (0.3). When fewer than
-  `zones.share` (10%) of the zones with red and blue look grey, it uses all
-  zones. It returns the factors by which to multiply `gains`.
+  `|log(blue / green)|` below `zones.tint` (0.3). Areas merge zones into a
+  `zones.grid` x `zones.grid` grid (8 by default; 4 asks for large, even grey
+  areas, 16 lets small grey objects count). When fewer than `zones.share`
+  (10%) of the areas with red and blue look grey, it uses all zones. It
+  returns the factors by which to multiply `gains`. `grey_map(stats, gains,
+  zones)` returns those areas, one bit per zone, to show them.
+  `shades_of_grey(stats, gains)` balances the 6-norm of each channel instead
+  of the mean, which weighs bright surfaces most, and `grey_edge(stats, gains)`
+  the gradients between neighbouring cells, which weighs large areas of one
+  colour little. Both use the same kept cells, and their sums per zone
+  (`stats.powers`, `stats.edges`) show where the estimate comes from.
 
 `processing::Step` sets the rate, maximum factor and tolerance for one
 update. `processing::step()` computes a bounded value without camera I/O.
@@ -498,7 +506,9 @@ to correct, with the identity matrix and usually `Curve::srgb`.
    quarters or all of it with `black_offsets`, and keeps the share with the
    lowest colour error. Copy `gains`, `matrix` and `black_offsets` into
    `Settings`. `before` and `after` give the CIE76 mean and max over the
-   patches used, after balancing, before and after the matrix.
+   patches used, after balancing, before and after the matrix. `patches`
+   gives each patch used in both states, in linear sRGB scaled to the
+   references, with its error.
 
 ```cpp
 kickcam::processing::Patches patches;

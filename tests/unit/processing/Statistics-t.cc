@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <vector>
 
 #include "kickcam/PixelFormat.h"
@@ -67,9 +68,9 @@ TEST(Statistics, sums_follow_the_pattern_and_the_depth)
         EXPECT_EQ(level(statistics), 4u * ((200 + 2 * 100 + 50 + 2) / 4));
         EXPECT_EQ(total(statistics), (std::array<uint64_t, 3>{800, 400, 200})) << std::hex << pixel_format;
         EXPECT_EQ(statistics.cells[0], 1u);
-        EXPECT_EQ(statistics.cells[4], 1u);
-        EXPECT_EQ(statistics.cells[4 * ZONES], 1u);
-        EXPECT_EQ(statistics.cells[4 * ZONES + 4], 1u);
+        EXPECT_EQ(statistics.cells[ZONES / 2], 1u);
+        EXPECT_EQ(statistics.cells[ZONES / 2 * ZONES], 1u);
+        EXPECT_EQ(statistics.cells[ZONES / 2 * ZONES + ZONES / 2], 1u);
     }
 }
 
@@ -97,9 +98,9 @@ TEST(Statistics, dark_and_saturated_cells_stay_out_of_the_zones)
     Statistics const statistics = measure(frame_of(payload, pfnc::BayerRG12, 16, 16));
     EXPECT_EQ(sampled(statistics), 4u);
     EXPECT_EQ(statistics.cells[0], 0u);
-    EXPECT_EQ(statistics.cells[4], 0u);
-    EXPECT_EQ(statistics.cells[4 * ZONES], 1u);
-    EXPECT_EQ(statistics.sums[4 * ZONES], (std::array<uint64_t, 3>{1000, 82, 1500}));
+    EXPECT_EQ(statistics.cells[ZONES / 2], 0u);
+    EXPECT_EQ(statistics.cells[ZONES / 2 * ZONES], 1u);
+    EXPECT_EQ(statistics.sums[ZONES / 2 * ZONES], (std::array<uint64_t, 3>{1000, 82, 1500}));
     EXPECT_EQ(total(statistics), (std::array<uint64_t, 3>{2000, 2082, 3000}));
     EXPECT_EQ(level(statistics), uint64_t{(1000 + 2 * 80 + 1500 + 2) / 4 + (1000 + 2 * 2946 + 1500 + 2) / 4 + (1000 + 2 * 82 + 1500 + 2) / 4
                                           + (1000 + 2 * 2000 + 1500 + 2) / 4});
@@ -241,10 +242,115 @@ TEST(Statistics, grey_world_falls_back_to_all_zones_when_few_look_grey)
     statistics.sums[19] = {100, 100, 100};
     std::array<float, 3> const one{1.0f, 1.0f, 1.0f};
     EXPECT_EQ(grey_world(statistics, one).value(), grey_world(statistics).value());
-    EXPECT_EQ(grey_world(statistics, one, GreyZones{.share = 0.05}), (std::array<float, 3>{1.0f, 1.0f, 1.0f}));
+    EXPECT_EQ(grey_world(statistics, one, GreyZones{.share = 0.05, .grid = ZONES}), (std::array<float, 3>{1.0f, 1.0f, 1.0f}));
 
     Statistics none;
     EXPECT_EQ(grey_world(none, one).error(), Errc::out_of_range);
+}
+
+TEST(Statistics, grey_map_marks_every_zone_of_a_grey_area)
+{
+    Statistics statistics;
+    statistics.sums[0] = {100, 100, 100};
+    statistics.sums[1] = {400, 100, 100};
+    std::array<float, 3> const one{1.0f, 1.0f, 1.0f};
+
+    auto fine = grey_map(statistics, one, GreyZones{.grid = ZONES});
+    ASSERT_TRUE(fine);
+    EXPECT_EQ(fine->grey.count(), 1u);
+    EXPECT_TRUE(fine->grey.test(0));
+    EXPECT_TRUE(fine->enough);
+
+    // At 8 x 8, the grey zone shares its area with the red one.
+    auto medium = grey_map(statistics, one);
+    ASSERT_TRUE(medium);
+    EXPECT_TRUE(medium->grey.none());
+    EXPECT_FALSE(medium->enough);
+
+    statistics.sums[1] = {};
+    auto coarse = grey_map(statistics, one, GreyZones{.grid = 4});
+    ASSERT_TRUE(coarse);
+    EXPECT_EQ(coarse->grey.count(), (ZONES / 4) * (ZONES / 4));
+    EXPECT_TRUE(coarse->grey.test((ZONES / 4 - 1) * ZONES + ZONES / 4 - 1));
+    EXPECT_FALSE(coarse->grey.test(ZONES / 4));
+
+    EXPECT_EQ(grey_map(statistics, std::array{1.0f, 0.0f, 1.0f}).error(), Errc::out_of_range);
+}
+
+TEST(Statistics, edges_and_powers_follow_the_kept_cells)
+{
+    // BayerRG8, 16x16: sampled cells at cell columns 0 and 4, rows 0 and 4; their right neighbours at cell columns 2
+    // and 6 start at x = 4 and x = 12.
+    Format const format = *format_of(pfnc::BayerRG8);
+    std::vector<uint16_t> samples = mosaic(format, 16, 16, {100, 100, 100});
+    std::vector<uint16_t> const right = mosaic(format, 16, 16, {200, 150, 50});
+    for (std::size_t y = 0; y < 16; ++y)
+    {
+        for (std::size_t x = 10; x < 16; ++x)
+        {
+            samples[y * 16 + x] = right[y * 16 + x];
+        }
+    }
+    std::vector<uint8_t> payload = encode(samples, 16, format.depth);
+    Statistics const statistics = measure(frame_of(payload, pfnc::BayerRG8, 16, 16));
+    std::array<double, 3> edges{};
+    std::array<double, 3> powers{};
+    for (std::size_t zone = 0; zone < ZONES * ZONES; ++zone)
+    {
+        for (std::size_t channel = 0; channel < 3; ++channel)
+        {
+            edges[channel] += statistics.edges[zone][channel];
+            powers[channel] += statistics.powers[zone][channel];
+        }
+    }
+    EXPECT_EQ(edges, (std::array<double, 3>{200.0, 100.0, 100.0}));
+    double const sixth = std::pow(100.0 / 255.0, 6.0);
+    EXPECT_NEAR(powers[0], 4.0 * sixth, 1e-12);
+    EXPECT_NEAR(powers[1], 4.0 * sixth, 1e-12);
+}
+
+TEST(Statistics, edges_do_not_depend_on_the_packing)
+{
+    Format const unpacked = *format_of(pfnc::BayerRG10);
+    std::vector<uint16_t> samples = mosaic(unpacked, 32, 16, {300, 300, 300});
+    std::vector<uint16_t> const right = mosaic(unpacked, 32, 16, {600, 450, 150});
+    for (std::size_t y = 0; y < 16; ++y)
+    {
+        for (std::size_t x = 10; x < 32; ++x)
+        {
+            samples[y * 32 + x] = right[y * 32 + x];
+        }
+    }
+    std::vector<uint8_t> plain_payload = encode(samples, 32, unpacked.depth);
+    Statistics const plain = measure(frame_of(plain_payload, pfnc::BayerRG10, 32, 16));
+    EXPECT_NE(plain.edges, (Statistics{}.edges));
+    // Samples below 1024 read the same at 10 and 12 bits; both ranges keep every cell.
+    for (uint32_t packed_format : {pfnc::BayerRG10p, pfnc::BayerRG12p, pfnc::BayerRG12Packed})
+    {
+        std::vector<uint8_t> packed_payload = encode(samples, 32, format_of(packed_format)->depth);
+        Statistics const tight = measure(frame_of(packed_payload, packed_format, 32, 16));
+        EXPECT_EQ(tight.edges, plain.edges) << std::hex << packed_format;
+    }
+}
+
+TEST(Statistics, shades_of_grey_balances_the_norms)
+{
+    Statistics statistics;
+    statistics.powers[3] = {64.0, 1.0, 1.0 / 64.0};
+    EXPECT_EQ(shades_of_grey(statistics, {1.0f, 1.0f, 1.0f}), (std::array<float, 3>{0.5f, 1.0f, 2.0f}));
+    EXPECT_EQ(shades_of_grey(statistics, {2.0f, 1.0f, 1.0f}), (std::array<float, 3>{0.25f, 1.0f, 2.0f}));
+    EXPECT_EQ(shades_of_grey(statistics, {0.0f, 1.0f, 1.0f}).error(), Errc::out_of_range);
+    EXPECT_EQ(shades_of_grey(Statistics{}, {1.0f, 1.0f, 1.0f}).error(), Errc::out_of_range);
+}
+
+TEST(Statistics, grey_edge_balances_the_gradients)
+{
+    Statistics statistics;
+    statistics.edges[3] = {2.0, 1.0, 3.0};
+    statistics.edges[200] = {2.0, 1.0, 1.0};
+    EXPECT_EQ(grey_edge(statistics, {1.0f, 1.0f, 1.0f}), (std::array<float, 3>{0.5f, 1.0f, 0.5f}));
+    EXPECT_EQ(grey_edge(statistics, {1.0f, 0.0f, 1.0f}).error(), Errc::out_of_range);
+    EXPECT_EQ(grey_edge(Statistics{}, {1.0f, 1.0f, 1.0f}).error(), Errc::out_of_range);
 }
 
 TEST(Statistics, grey_world_judges_zones_under_the_gains)
